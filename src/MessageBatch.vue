@@ -2,7 +2,7 @@
 import {computed,ref} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {emailPattern,phonePattern,uid,type Activity,type Delivery} from './model'
-import {channels,renderMessage,simulateRecipients,type Channel,type Template} from './messages'
+import {channels,renderMessage,localInvitationTransport,type Channel,type Template} from './messages'
 const props=defineProps<{activity:Activity;templates:Template[]}>()
 const emit=defineEmits<{close:[];deliver:[Delivery[]]}>()
 const selected=ref<Channel[]>(props.activity.channels.filter(c=>channels.includes(c as Channel)) as Channel[])
@@ -33,10 +33,10 @@ async function send(testOnly:boolean){
     try{await ElMessageBox.confirm('预计向 '+reachable.value+' 位联系人发送 '+total.value+' 条消息。发送人群以本次选择为准。','确认正式群发（模拟）',{confirmButtonText:'确认模拟群发',cancelButtonText:'返回检查'})}catch{return}
   }
   const batch=uid()
-  const deliveries:Delivery[]=selected.value.map(channel=>{
-    const records=testOnly?[{phone:'',address:test.value[channel],state:'已发送' as const}]:simulateRecipients(people.value,channel)
+  const deliveries:Delivery[]=await Promise.all(selected.value.map(async channel=>{
+    const records=testOnly?await localInvitationTransport.test(test.value[channel],channel):await localInvitationTransport.send(people.value,channel)
     return {id:uid(),batch,activityId:props.activity.id,channel,kind:testOnly?'模板试发':'正式邀请（模拟）',total:records.length,failed:records.filter(r=>r.state!=='已发送').length,retryable:records.filter(r=>r.state==='可重试').length,time:new Date().toLocaleString(),records,content:renderMessage(bodies.value[channel],props.activity)}
-  })
+  }))
   emit('deliver',deliveries)
   if(!testOnly)emit('close')
 }

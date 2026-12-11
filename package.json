@@ -15,8 +15,13 @@
     "build": "vite build",
     "typecheck": "vue-tsc --noEmit",
     "test": "node tests/run-domain.mjs",
-    "dev:backend": "sh backend/run-local.sh",
-    "test:foundation": "node --test tests/foundation.test.mjs"
+    "dev:backend": "bash scripts/run-service.sh",
+    "test:foundation": "node --test tests/foundation.test.mjs",
+    "dev:all": "bash scripts/local.sh",
+    "dev:service": "bash scripts/run-service.sh",
+    "test:api": "node --test tests/questionnaire-api.test.mjs",
+    "test:migrations": "bash tests/migrations.sh",
+    "test:default-artifact": "bash tests/default-artifact.sh"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.1",

@@ -20,6 +20,7 @@ run(){
 browser open http://127.0.0.1:4173/
 run <<'JS'
 localStorage.removeItem('integrity-prototype-v1');
+localStorage.removeItem('integrity-activity-demo-v2');
 JS
 browser reload
 run <<'JS'
@@ -35,7 +36,6 @@ await click('‹ 返回活动列表');await click('已归档活动');await click
 await click('恢复至已结束');await click('恢复至已结束','.el-message-box button');
 check(has('已结束')&&!has('此活动已归档'),'恢复后未回到已结束');
 await click('测评结果');check(has('收到 1 份匿名答卷'),'恢复归档导致历史结果变化');
-await select('[aria-label="切换演示角色"]',1);
-check(!all('nav button').some(item=>item.innerText.trim()==='测评活动'),'科技管理员看到了业务入口');
+check(!all('[aria-label="切换演示角色"]').length,'仍保留独立技术角色切换');
 return '归档筛选、提示、历史结果、复制、恢复与模拟角色边界通过';
 JS

@@ -17,16 +17,20 @@ export const dateInput=(offset:number) => {
 export const createActivity=(surveyId=''):Activity=>({id:uid(),name:'',description:'',surveyId,people:[],start:dateInput(-1),end:dateInput(7),channels:['短信','邮件'],published:false,archived:false})
 const demo={...createActivity(survey.id),id:'demo',name:'外部合作方廉洁测评示例',snapshot:clone(survey),people:clone(people),published:true}
 const initial={
-  surveys:[survey], versions:{[survey.id]:[clone(survey)]} as Record<string,Survey[]>, contacts:people,
-  activities:[demo,{...createActivity(survey.id),id:'draft',name:'供应商合作廉洁测评'},{...demo,id:'future',name:'未开始演示',start:dateInput(2)},{...demo,id:'closed',name:'已截止演示',start:dateInput(-8),end:dateInput(-2)}],
+  contacts:people,
+  activities:[demo,{...createActivity(),id:'draft',name:'供应商合作廉洁测评'},{...demo,id:'future',name:'未开始演示',start:dateInput(2)},{...demo,id:'closed',name:'已截止演示',start:dateInput(-8),end:dateInput(-2)}],
   responses:[{id:'匿名-示例01',activityId:'demo',answers:{experience:'未遇到',rating:4}}] as Response[],
   templates:[{id:'default-sms',name:'通用短信邀请',channel:'短信',purpose:'邀请',body:'您好，请参与「{活动名称}」：{公共问卷链接}'},{id:'default-email',name:'通用邮件邀请',channel:'邮件',purpose:'邀请',body:'诚邀您填写「{活动名称}」。作答入口：{公共问卷链接}'}] as Template[], verified:[] as string[], receipts:[] as {key:string;activityId:string}[], deliveries:[] as Delivery[], redeemed:[] as string[], audit:[] as {time:string; action:string}[],
   settings:{sms:'您好，请参与「{活动名称}」：{链接}',email:'诚邀您填写「{活动名称}」。作答入口：{链接}',otp:'您的作答验证码为 {验证码}。',minutes:5}
 }
-const key='integrity-prototype-v1'
+const key='integrity-activity-demo-v2'
 export type Database=typeof initial
 export function read():Database{
-  const db:Database=JSON.parse(localStorage.getItem(key)??JSON.stringify(initial))
+  if(!import.meta.env.DEV)return {...clone(initial),contacts:[],activities:[],responses:[],templates:[]}
+  const data=JSON.parse(localStorage.getItem(key)??localStorage.getItem('integrity-prototype-v1')??JSON.stringify(initial))
+  const {surveys: _oldSurveys,versions: _oldVersions,...activityDemo}=data
+  const db:Database=activityDemo
+
   db.verified??=[]
   db.receipts??=[]
   db.templates??=[
@@ -48,7 +52,7 @@ export function markVerified(id:string,phone:string){
   if(!db.verified.includes(token)){db.verified.push(token);write(db)}
 }
 
-export const write=(db:Database)=>localStorage.setItem(key,JSON.stringify(db))
+export const write=(db:Database)=>{if(import.meta.env.DEV)localStorage.setItem(key,JSON.stringify(db))}
 export function submitMock(id:string, phone:string, answers:Response['answers'], attempt?:string) {
   const db=read()
   if(attempt&&db.receipts.some(r=>r.key===attempt&&r.activityId===id))return

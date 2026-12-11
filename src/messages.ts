@@ -17,3 +17,13 @@ export function simulateRecipients(people:Contact[],channel:Channel):RecipientDe
     return {phone:p.phone,address,state:'已发送'}
   })
 }
+
+export interface InvitationTransport {
+  send(recipients:Contact[],channel:Channel):Promise<RecipientDelivery[]>
+  test(address:string,channel:Channel):Promise<RecipientDelivery[]>
+}
+
+export const localInvitationTransport:InvitationTransport = {
+  async send(recipients,channel){return simulateRecipients(recipients,channel)},
+  async test(address){return [{phone:'',address,state:'已发送'}]},
+}

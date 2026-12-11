@@ -2,10 +2,11 @@
 import {computed,nextTick,ref,watch} from 'vue'
 import {clone,question,types,uid,choices,upgrade,type Question,type Survey} from './model'
 import {checkSurvey,type Issue} from './check'
+import {QuestionnaireError,questionnaireApi} from './questionnaire-api'
 import CheckList from './CheckList.vue'
 import LogicPanel from './LogicPanel.vue'
 import QuestionImport from './QuestionImport.vue'
-const props=defineProps<{survey:Survey; initialIssue?:Issue; initialImport?:boolean; initialRequest?:boolean}>()
+const props=defineProps<{survey:Survey; initialIssue?:Issue; initialImport?:boolean; initialRequest?:boolean;serverIssue?:{field:string;message:string};saving?:boolean}>()
 const emit=defineEmits<{save:[Survey];preview:[Survey, 'mobile'|'desktop'];back:[]}>()
 const draft=ref(upgrade(props.survey))
 const sourceOpen=ref(false)
@@ -53,15 +54,35 @@ async function fix(issue:Issue){
     setTimeout(()=>document.getElementById('rule-'+focusedRule.value)?.scrollIntoView({block:'nearest'}),250)
   }else void scroll(issue.field)
 }
+function asIssue(issue:{field:string;message:string}):Issue{
+  const [kind,index,field]=issue.field.split('.')
+  const aliases:Record<string,string>={optionIds:'options',maxChoices:'options',exclusiveOptions:'options',scoreMin:'score',scoreMax:'score'}
+  const base={level:'错误' as const,message:issue.message,fix:'修正后重新检查'}
+  if(kind==='questions')return {...base,question:draft.value.questions[Number(index)]?.id,field:aliases[field]||field||'title'}
+  if(kind==='rules')return {...base,rule:draft.value.rules?.[Number(index)]?.id,field:'logic'}
+  return {...base,field:kind||'name'}
+}
+watch(()=>props.serverIssue,issue=>{if(issue?.field)void fix(asIssue(issue))})
+const checkedIssue=ref<Issue>(), verifying=ref(false)
+const displayedIssues=computed(()=>checkedIssue.value?[checkedIssue.value,...issues.value]:issues.value)
+async function check(){
+  checking.value=true;checkedIssue.value=undefined
+  if(issues.value.some(issue=>issue.level==='错误'))return
+  verifying.value=true
+  try{await questionnaireApi.validate(draft.value)}
+  catch(e){const problem=e as QuestionnaireError;checkedIssue.value=asIssue({field:problem.field,message:problem.message})}
+  finally{verifying.value=false}
+}
 if(props.initialIssue)void fix(props.initialIssue)
 function preview(mode:'mobile'|'desktop'){
-  if(issues.value.some(i=>i.level==='错误')){checking.value=true;return}
+  if(issues.value.some(i=>i.level==='错误')){checkedIssue.value=undefined;checking.value=true;return}
   emit('preview',clone(draft.value),mode)
 }
 </script>
 <template>
 <section>
-  <div class="page-title"><div><h1>问卷编辑器</h1><p>设置题目与作答逻辑，然后在移动端试答。</p></div><div class="inline"><el-button @click="emit('back')">返回</el-button><el-button @click="checking=true">问卷检查</el-button><el-button @click="preview('desktop')">电脑端预览</el-button><el-button @click="preview('mobile')">移动端预览</el-button><el-button type="primary" @click="emit('save',clone(draft))">保存问卷</el-button></div></div>
+  <div class="page-title"><div><h1>问卷编辑器</h1><p>设置题目与作答逻辑，然后在移动端试答。</p></div><div class="inline"><el-button @click="emit('back')">返回</el-button><el-button :loading="verifying" @click="check">问卷检查</el-button><el-button @click="preview('desktop')">电脑端预览</el-button><el-button @click="preview('mobile')">移动端预览</el-button><el-button type="primary" :loading="saving" @click="emit('save',clone(draft))">保存问卷</el-button></div></div>
+  <el-alert v-if="serverIssue" :title="serverIssue.message" type="error" :closable="false" class="spaced"/>
   <div class="inline editor-tools"><el-button @click="importing=true">从材料识别</el-button><el-button v-if="draft.sourceMaterial" @click="sourceOpen=true">查看原始材料</el-button><el-button @click="logic=true">整卷逻辑（{{draft.rules?.length??0}}）</el-button><span class="muted">可保存草稿，预览与发布前会检查完整性。</span></div>
   <div class="editor-grid">
     <section class="panel type-palette" data-field="add" :class="{'issue-focus':focus==='add'}"><h3>添加题型</h3><button v-for="type in types" :key="type" @click="add(type)"><span>＋</span>{{type}}</button></section>
@@ -101,7 +122,7 @@ function preview(mode:'mobile'|'desktop'){
       <p v-else class="muted">选择一道题目后可编辑属性。</p>
     </section>
   </div>
-  <el-dialog v-model="checking" title="问卷检查" width="min(720px,94vw)"><CheckList :issues="issues" :survey="draft" @fix="fix"/></el-dialog>
+  <el-dialog v-model="checking" title="问卷检查" width="min(720px,94vw)"><p v-if="verifying" class="muted">正在校验后端规则…</p><CheckList v-else :issues="displayedIssues" :survey="draft" @fix="fix"/></el-dialog>
   <el-dialog v-model="logic" title="整卷逻辑" width="min(920px,96vw)" @closed="focusedRule=''"><LogicPanel :survey="draft" :focused="focusedRule"/></el-dialog>
   <el-dialog v-model="sourceOpen" title="原始材料与识别记录" width="min(790px,94vw)"><h3>{{draft.sourceMaterial?.label}}</h3><pre class="recognition-source">{{draft.sourceMaterial?.text}}</pre><details><summary>识别时的待核对项</summary><pre class="recognition-source">{{draft.sourceMaterial?.note}}</pre></details></el-dialog>
   <QuestionImport v-if="importing" :initial-request="initialRequest" @close="importing=false" @apply="(questions,rules,replace,material)=>{draft.name=(replace||!draft.name)?(material.title||draft.name):draft.name;draft.description=(replace||!draft.description)?material.description:draft.description;draft.sourceMaterial=(!replace&&draft.sourceMaterial)?{...material,text:draft.sourceMaterial.text+'\n\n'+material.text,note:[draft.sourceMaterial.note,material.note].filter(Boolean).join('\n\n'),label:draft.sourceMaterial.label+' / '+material.label}:material;draft.questions=replace?questions:[...draft.questions,...questions];draft.rules=replace?rules:[...(draft.rules??[]),...rules];selected=replace?0:draft.questions.length-questions.length;importing=false}"/>
