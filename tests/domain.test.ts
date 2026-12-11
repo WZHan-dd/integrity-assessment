@@ -64,6 +64,9 @@ test('撤回、删除、结束和归档由状态及活动事实决定',()=>{
   assert(!actions(activity,db).remove)
   assert(actions(published,db).end)
   assert(actions({...published,ended:true},db).archive)
+  const archived=actions({...published,archived:true},db)
+  assert(archived.restore)
+  assert(!archived.send&&!archived.remove&&!archived.retract)
 })
 test('模板替换只生成活动公共链接，失败记录按地址与暂时错误区分',()=>{
   const text=renderMessage('{活动名称}/{调查说明}/{截止时间}/{公共问卷链接}',activity,'http://127.0.0.1')
