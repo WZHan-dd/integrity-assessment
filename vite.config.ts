@@ -1,6 +1,8 @@
 import {defineConfig} from 'vite'
 import vue from '@vitejs/plugin-vue'
-const ownOrigin='http://127.0.0.1:4173'
+const localHost='127.0.0.1:'+(process.env.INTEGRITY_WEB_PORT??'4173')
+const ownOrigin='http://'+localHost
+const backend='http://127.0.0.1:'+(process.env.INTEGRITY_API_PORT??'4181')
 const api='/admin-api/integrity'
 export default defineConfig(({command})=>{
   const token=command==='serve'?process.env.INTEGRITY_LOCAL_WRITER:undefined
@@ -12,7 +14,7 @@ export default defineConfig(({command})=>{
         if(!token)return
         server.middlewares.use((req,res,next)=>{
           if(!req.url?.startsWith(api+'/'))return next()
-          if(req.headers.host!=='127.0.0.1:4173'||
+          if(req.headers.host!==localHost||
             (req.headers.origin!==undefined&&req.headers.origin!==ownOrigin)||
             (req.headers['sec-fetch-site']!==undefined&&req.headers['sec-fetch-site']!=='same-origin')){
             res.statusCode=403
@@ -27,9 +29,9 @@ export default defineConfig(({command})=>{
     server:{
       cors:false,
       proxy:{
-        '/public-api/integrity':'http://127.0.0.1:4181',
+        '/public-api/integrity':backend,
         [api]:{
-          target:'http://127.0.0.1:4181',
+          target:backend,
           configure(proxy){
             if(token)proxy.on('proxyReq',request=>request.setHeader('Authorization','Bearer '+token))
           }

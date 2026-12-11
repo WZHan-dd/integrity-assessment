@@ -74,7 +74,10 @@ public class ActivityService {
         var info=json.createObjectNode().put("name",r.name()).put("status",state(r))
                 .put("start",r.config().path("start").asString()).put("end",r.config().path("end").asString())
                 .put("submissionsEnabled",false);
-        if(otpEnabled&&state(r).equals("进行中"))info.put("verificationEnabled",true);
+        if(otpEnabled&&state(r).equals("进行中")) {
+            info.put("verificationEnabled",true);
+            info.put("description",r.config().path("description").asString());
+        }
         return info;
     }
 

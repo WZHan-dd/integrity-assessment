@@ -12,6 +12,7 @@ import {activityGuide,trialKey} from './activity-guide'
 import type {Template} from './messages'
 import PublicActivity from './PublicActivity.vue'
 import AnswerForm from './AnswerForm.vue'
+import SyntheticResults from './SyntheticResults.vue'
 import ImportDialog from './ImportDialog.vue'
 import {clone,status,uid,question,phonePattern,emailPattern,type Activity,type Survey,type Contact,type ActivityPermissions,type Delivery} from './model'
 import {read,write,createActivity} from './mock'
@@ -20,6 +21,7 @@ import {workbook} from './files'
 import {QuestionnaireError,questionnaireApi} from './questionnaire-api'
 
 const localDemo=import.meta.env.DEV
+const syntheticLab=import.meta.env.VITE_SYNTHETIC_BALLOTS==='true'
 const external=location.pathname.startsWith('/s/')
 const surveys=ref<Survey[]>([]), surveyLoading=ref(false), surveyError=ref(''), savingSurvey=ref(false), savingActivity=ref(false)
 const serverIssue=ref<{field:string;message:string}>()
@@ -467,7 +469,7 @@ async function openBatch(row:Delivery){
               <MessageBatch v-if="batch&&detail" :activity="detail" :templates="templates" @close="batch=false" @deliver="deliver"/>
               <h3 class="spaced">消息批次</h3><el-table :data="deliveries" empty-text="暂无发送记录"><el-table-column prop="time" label="时间" min-width="150"/><el-table-column label="批次" width="100"><template #default="{row}">{{row.batch?.slice(0,8)||'—'}}</template></el-table-column><el-table-column prop="channel" label="渠道" width="75"/><el-table-column prop="kind" label="用途" min-width="130"/><el-table-column prop="total" label="总计" width="75"/><el-table-column prop="failed" label="失败" width="75"/><el-table-column prop="transport" label="通道" width="110"/><el-table-column prop="status" label="批次状态" min-width="180"/><el-table-column label="操作" width="145"><template #default="{row}"><el-button link type="primary" @click="openBatch(row)">发送明细</el-button><el-button v-if="row.retryable&&allowed(detail).send" link type="primary" @click="retry(row)">重试失败</el-button></template></el-table-column></el-table>
             </div>
-            <div v-else-if="tab==='测评结果'"><el-alert title="正式作答及回收统计尚未开放。试答内容不保存。" type="info" :closable="false"/></div>
+            <div v-else-if="tab==='测评结果'"><SyntheticResults v-if="localDemo&&syntheticLab&&detail.publication" :key="detail.id" :activity-id="detail.id"/><el-alert v-else title="正式作答及回收统计尚未开放。试答内容不保存。" type="info" :closable="false"/></div>
           </section>
         </template>
         <p v-else-if="detailLoading" class="muted">正在读取活动详情…</p>

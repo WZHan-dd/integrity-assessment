@@ -1,0 +1,67 @@
+package com.integrity.activity;
+
+import com.integrity.security.IdentityAdapter.Identity;
+import com.integrity.web.ApiResponse;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.*;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+import tools.jackson.databind.JsonNode;
+
+@RestController
+@Profile("local")
+@ConditionalOnProperty(name="integrity.synthetic-ballots.enabled",havingValue="true")
+class LocalBallotController {
+    private static final String PUBLIC="/public-api/integrity/activities/{slug}/synthetic/";
+    private static final String ADMIN="/admin-api/integrity/activities/{id}/synthetic-results";
+    private final LocalBallots ballots;
+
+    LocalBallotController(LocalBallots ballots){this.ballots=ballots;}
+    record Proof(String challengeId,String code) {}
+    record Submission(String ticket,JsonNode answers) {}
+
+    @GetMapping(PUBLIC+"status")
+    ResponseEntity<ApiResponse<Map<String,Boolean>>> status(@PathVariable UUID slug) {
+        return privateResponse(Map.of("available",ballots.available(slug.toString())));
+    }
+
+    @PostMapping(PUBLIC+"qualify")
+    ResponseEntity<ApiResponse<LocalBallots.Issued>> qualify(@PathVariable UUID slug,@RequestBody Proof proof) {
+        return privateResponse(ballots.issue(slug.toString(),proof.challengeId(),proof.code()));
+    }
+
+    @PostMapping(PUBLIC+"submit")
+    ResponseEntity<ApiResponse<Void>> submit(@PathVariable UUID slug,@RequestBody Submission submission) {
+        ballots.submit(slug.toString(),submission.ticket(),submission.answers());
+        return privateResponse(null);
+    }
+
+    @GetMapping(ADMIN)
+    @PreAuthorize("hasAuthority('integrity:results:summary')")
+    ResponseEntity<ApiResponse<LocalBallots.Summary>> summary(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
+        return privateResponse(ballots.summary(user,id.toString()));
+    }
+
+    @GetMapping(ADMIN+"/details")
+    @PreAuthorize("hasAuthority('integrity:results:detail')")
+    ResponseEntity<ApiResponse<List<List<LocalBallots.DetailField>>>> details(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
+        return privateResponse(ballots.details(user,id.toString()));
+    }
+
+    @GetMapping(ADMIN+"/export")
+    @PreAuthorize("hasAuthority('integrity:results:export')")
+    ResponseEntity<ApiResponse<List<List<LocalBallots.DetailField>>>> export(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=synthetic-results.json")
+                .body(ApiResponse.ok(ballots.details(user,id.toString())));
+    }
+
+    private static <T> ResponseEntity<ApiResponse<T>> privateResponse(T data) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(data));
+    }
+}

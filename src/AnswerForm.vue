@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,reactive,ref,useId,watch} from 'vue'
 import {answerLabels,choices,pathFor,upgrade,type Answer,type Question,type Survey} from './model'
-const props=defineProps<{survey:Survey; preview?:boolean; busy?:boolean}>()
+const props=defineProps<{survey:Survey; preview?:boolean; busy?:boolean; stableIds?:boolean; serverIssue?:{field:string;message:string}}>()
 const emit=defineEmits<{submit:[Record<string,Answer>]}>()
 const definition=computed(()=>upgrade(props.survey))
 const answers=reactive<Record<string,Answer>>({})
@@ -9,6 +9,16 @@ const path=computed(()=>pathFor(definition.value,answers))
 const invalid=ref(''),error=ref(''), root=ref<HTMLFormElement>()
 const prefix=useId()
 const fieldId=(id:string)=>prefix+'-'+id
+async function locate(id:string,message:string){
+  invalid.value=id;error.value=message
+  await nextTick()
+  const target=document.getElementById(fieldId(id))
+  target?.scrollIntoView({block:'center'})
+  target?.focus({preventScroll:true})
+}
+watch(()=>props.serverIssue,issue=>{
+  if(issue&&path.value.questions.some(q=>q.id===issue.field))void locate(issue.field,issue.message)
+})
 const matrix=(id:string)=>(answers[id] as Record<string,string>)??{}
 watch(path,({questions})=>{
   const ids=new Set(questions.map(q=>q.id))
@@ -35,14 +45,10 @@ async function submit(){
     return value===undefined||value===''||(typeof value==='string'&&!value.trim())||(Array.isArray(value)&&!value.length)
   })
   if(missing){
-    invalid.value=missing.id;error.value='请填写：'+missing.title
-    await nextTick()
-    const target=document.getElementById(fieldId(missing.id))
-    target?.scrollIntoView({block:'center'})
-    target?.focus({preventScroll:true})
+    await locate(missing.id,'请填写：'+missing.title)
     return
   }
-  emit('submit',Object.fromEntries(visible.filter(q=>answers[q.id]!==undefined&&answers[q.id]!==''&&q.type!=='说明文字').map(q=>[q.id,answerLabels(q,answers[q.id])])))
+  emit('submit',Object.fromEntries(visible.filter(q=>answers[q.id]!==undefined&&answers[q.id]!==''&&!(Array.isArray(answers[q.id])&&!(answers[q.id] as string[]).length)&&q.type!=='说明文字').map(q=>[q.id,props.stableIds?answers[q.id]:answerLabels(q,answers[q.id])])))
 }
 </script>
 <template>
