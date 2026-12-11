@@ -14,7 +14,9 @@
     "dev": "vite --host 127.0.0.1 --port 4173 --strictPort",
     "build": "vite build",
     "typecheck": "vue-tsc --noEmit",
-    "test": "node tests/run-domain.mjs"
+    "test": "node tests/run-domain.mjs",
+    "dev:backend": "sh backend/run-local.sh",
+    "test:foundation": "node --test tests/foundation.test.mjs"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.1",

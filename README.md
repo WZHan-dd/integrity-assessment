@@ -80,3 +80,9 @@ bash tests/browser-smoke.sh
 5. 回收后在活动详情看匿名统计，完成结束及归档。
 
 运行 `npm test`、`npm run typecheck`、`npm run build`。浏览器业务回归使用 `bash tests/browser-workflow.sh`，在独立会话中清除该会话的原型数据。验收记录见 [本轮验收与接入说明](WORKFLOW-REVIEW.md)。
+
+## 正式开发阶段
+
+原型基线为 Git 标签 `prototype-v1-baseline`。本地工作分支为 `engineering/foundation`。正式架构、匿名安全评审及批次验收见 [技术架构](docs/architecture.md)、[匿名专项](docs/anonymous-design.md)、[开发批次与验收](docs/delivery-plan.md)。
+
+`npm run dev:backend` 启动仅供本地联调的 HTTP 工程探针，`npm run test:foundation` 验证真实 HTTP。原型页面继续使用既有本地模拟数据，正式业务 API 将按批次接入。归档活动可从「测评活动 → 已归档」访问，恢复后回到已结束状态。复制归档活动时带入历史问卷副本，重新确认名单与作答时间。

@@ -1,0 +1,48 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Integrity assessment local operational contract",
+    "version": "0.1.0",
+    "description": "Loopback-only engineering bootstrap. Liveness reports process state."
+  },
+  "servers": [{"url": "http://127.0.0.1:4180"}],
+  "paths": {
+    "/internal/health/live": {
+      "get": {
+        "operationId": "checkLiveness",
+        "responses": {
+          "200": {
+            "description": "Process is live",
+            "headers": {
+              "X-Request-ID": {"required": true, "schema": {"type": "string", "format": "uuid"}},
+              "Cache-Control": {"required": true, "schema": {"const": "no-store"}}
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["status"],
+                  "properties": {"status": {"const": "UP"}}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "OperationalProblem": {
+        "type": "object",
+        "required": ["type", "title", "status", "requestId"],
+        "properties": {
+          "type": {"const": "about:blank"},
+          "title": {"type": "string"},
+          "status": {"type": "integer"},
+          "requestId": {"type": "string", "format": "uuid"}
+        }
+      }
+    }
+  }
+}
