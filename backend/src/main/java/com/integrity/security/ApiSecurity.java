@@ -28,7 +28,8 @@ class ApiSecurity {
         return http.csrf(csrf -> csrf.disable())
                 .formLogin(form -> form.disable()).httpBasic(basic -> basic.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(rules -> rules.requestMatchers(org.springframework.http.HttpMethod.GET, "/internal/health/live", "/public-api/integrity/activities/*")
+                .authorizeHttpRequests(rules -> rules.requestMatchers(org.springframework.http.HttpMethod.GET, "/internal/health/live", "/internal/health/ready", "/internal/health/delivery", "/public-api/integrity/activities/*")
+                        .permitAll().requestMatchers(org.springframework.http.HttpMethod.POST, "/public-api/integrity/activities/*/otp/request", "/public-api/integrity/activities/*/otp/verify")
                         .permitAll().requestMatchers("/admin-api/integrity/**")
                         .authenticated().anyRequest().denyAll())
                 .exceptionHandling(errors -> errors

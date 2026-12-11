@@ -1,0 +1,6 @@
+-- Execute as a DBA, on the approved local MySQL instance.
+CREATE DATABASE integrity CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+-- Create integrity_app and integrity_migrate with distinct secrets via the approved DBA process.
+GRANT SELECT, INSERT, UPDATE, DELETE ON integrity.* TO 'integrity_app'@'127.0.0.1';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES
+ON integrity.* TO 'integrity_migrate'@'127.0.0.1';

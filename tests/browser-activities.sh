@@ -80,7 +80,7 @@ run <<'JS'
 await click('测评活动');await until(()=>all('tbody tr').some(r=>r.cells[0].textContent.includes(label)),'重启后活动缺失');
 await click(label);await until(()=>has('调查对象 496 人'),'重启后名单丢失');
 await click('消息发送');await until(()=>has('邀请重试'),'重启后消息批次及失败重试丢失');
-await click('活动概览');await click('查看操作记录');check(has('创建模拟发送批次')&&has('重试 1 条失败消息'),'操作记录未保留');await click('','.el-dialog__headerbtn');
+await click('活动概览');await click('查看操作记录');check(has('创建消息发送批次')&&has('重试 1 条失败消息'),'操作记录未保留');await click('','.el-dialog__headerbtn');
 await click('消息模板');await until(()=>has(label+'模板'),'重启后消息模板丢失');
 await click('问卷库');await until(()=>all('tbody tr').some(r=>r.cells[0].innerText.trim()===label+'问卷'),'原问卷丢失');
 const row=all('tbody tr').find(r=>r.cells[0].innerText.trim()===label+'问卷');

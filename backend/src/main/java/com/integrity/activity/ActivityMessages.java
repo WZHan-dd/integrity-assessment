@@ -10,7 +10,6 @@ import java.util.*;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -24,17 +23,17 @@ public class ActivityMessages {
     private static final Pattern LINK=Pattern.compile("https?://[^\\s，。；、！《》<>]+");
     private static final Set<String> VARIABLES=Set.of("活动名称","调查说明","截止时间","公共问卷链接","链接");
     private static final Map<String,String> CHANNEL_KEYS=Map.of("短信","SMS","邮件","EMAIL");
-    private record Task(long id,String address,String state,String reason,boolean retried){}
-    private record Batch(String id,String request,String channel,String kind,String content,String time){}
+    private record Task(long id,String address,String state,String reason,boolean retried,String attempt,String providerRef){}
+    private record Batch(String id,String request,String channel,String kind,String content,String time,String transport,String subject){}
     private final JdbcClient db;
     private final ObjectMapper json;
     private final ActivityService activities;
-    private final List<MessageTransport> transports;
+    private final MessageChannels channels;
     private final String origin;
 
-    ActivityMessages(JdbcClient db,ObjectMapper json,ActivityService activities,List<MessageTransport> transports,
+    ActivityMessages(JdbcClient db,ObjectMapper json,ActivityService activities,MessageChannels channels,
                      @Value("${integrity.public-origin:http://127.0.0.1:4173}") String origin){
-        this.db=db;this.json=json;this.activities=activities;this.transports=transports;
+        this.db=db;this.json=json;this.activities=activities;this.channels=channels;
         URI uri=URI.create(origin);
         if(uri.getHost()==null||uri.getRawUserInfo()!=null||uri.getRawQuery()!=null||uri.getRawFragment()!=null||
                 !(uri.getRawPath().isEmpty()||uri.getRawPath().equals("/"))||!Set.of("http","https").contains(uri.getScheme()))
@@ -110,7 +109,11 @@ public class ActivityMessages {
         var plans=plan(user,row,input,false);
         var result=json.createObjectNode().put("link",link(row.slug()));
         var data=result.putArray("channels");
-        for(var p:plans)data.addObject().put("channel",p.channel()).put("content",p.content()).put("eligible",p.addresses().size()).put("skipped",p.skipped());
+        for(var p:plans){
+            var channel=channels.selected(CHANNEL_KEYS.get(p.channel()));
+            data.addObject().put("channel",p.channel()).put("content",p.content()).put("eligible",p.addresses().size())
+                    .put("skipped",p.skipped()).put("transport",channel.map(MessageTransport::mode).orElse("OFF"));
+        }
         return result;
     }
 
@@ -158,19 +161,24 @@ public class ActivityMessages {
         if(replayed(user,id,request,fingerprint))return batches(user,id,request);
         requirePermission(user,"integrity:roster:read");
         if(!canSend(a))throw conflict("state","当前活动不可发送");
-        var transport=transport();
         if(!input.path("testOnly").isBoolean())throw invalid("testOnly","请选择试发或正式发送");
         boolean test=input.path("testOnly").asBoolean();
         var plans=plan(user,a,input,test);
         if(plans.stream().allMatch(p->p.addresses().isEmpty()))throw invalid("people","没有可发送的地址");
+        String subject=clean(input.path("subject").asString(),250,"subject");
+        if(subject.isBlank())subject=a.name().replaceAll("[\\r\\n]"," ");
+        if(subject.matches("(?s).*[\\r\\n].*"))throw invalid("subject","邮件主题不得换行");
         insertRequest(user,id,request,fingerprint,test?"TEST":"FORMAL");
         for(var p:plans){
             if(p.addresses().isEmpty())continue;
-            String batch=insertBatch(user,id,request,CHANNEL_KEYS.get(p.channel()),p.content());
-            for(int i=0;i<p.addresses().size();i++)
-                insertTask(user,id,batch,p.addresses().get(i),transport.failMockAttempt(i,!test),null);
+            var transport=channels.require(CHANNEL_KEYS.get(p.channel()));
+            var recipients=p.addresses().stream().distinct().toList();
+            channels.authorize(transport,test,recipients);
+            String batch=insertBatch(user,id,request,transport.channel(),transport.mode(),subject,p.content());
+            for(int i=0;i<recipients.size();i++)
+                insertTask(user,id,batch,recipients.get(i),transport.mode().equals("MOCK")&&i==0&&!test,null);
         }
-        activities.audit(user,id,test?"MESSAGE_TEST":"MESSAGE_SEND","创建模拟发送批次");
+        activities.audit(user,id,test?"MESSAGE_TEST":"MESSAGE_SEND","创建消息发送批次");
         return batches(user,id,request);
     }
 
@@ -180,20 +188,18 @@ public class ActivityMessages {
         String request=requestId(input),fingerprint=digest("retry:"+batch);
         if(replayed(user,id,request,fingerprint))return batches(user,id,request);
         if(!canSend(a))throw conflict("state","当前活动不可重试");
-        transport();
         Batch source=findBatch(user,id,batch);
+        var transport=channels.require(source.channel());
+        if(!source.transport().equals(transport.mode()))throw conflict("channel","原批次通道已切换，禁止跨通道重试");
         var eligible=tasks(user,id,batch).stream().filter(task->task.state().equals("FAILED")&&!task.retried()).toList();
         if(eligible.isEmpty())throw conflict("batch","没有未重试的失败记录");
-        insertRequest(user,id,request,fingerprint,"RETRY");
-        String target=insertBatch(user,id,request,source.channel(),source.content());
+        boolean test=Set.of("TEST","TEST_R").contains(source.kind());
+        channels.authorize(transport,test,eligible.stream().map(Task::address).toList());
+        insertRequest(user,id,request,fingerprint,test?"TEST_R":"RETRY");
+        String target=insertBatch(user,id,request,source.channel(),source.transport(),source.subject(),source.content());
         for(var task:eligible)insertTask(user,id,target,task.address(),false,task.id());
         activities.audit(user,id,"MESSAGE_RETRY","重试 "+eligible.size()+" 条失败消息");
         return batches(user,id,request);
-    }
-
-    private MessageTransport transport(){
-        if(transports.size()!=1)throw new ApiException(503,"消息通道未配置","channel");
-        return transports.get(0);
     }
 
     List<ObjectNode> list(Identity user,String id){
@@ -202,7 +208,7 @@ public class ActivityMessages {
     }
 
     private static final String BATCHES="""
-            SELECT b.id,b.request_id,b.channel,r.kind,b.content,r.created_at
+            SELECT b.id,b.request_id,b.channel,r.kind,b.content,r.created_at,b.transport,b.subject
             FROM activity_message_batch b JOIN activity_message_request r
             ON (r.tenant_id,r.activity_id,r.request_id)=(b.tenant_id,b.activity_id,b.request_id)
             WHERE b.tenant_id=:tenant AND b.activity_id=:activity
@@ -225,50 +231,45 @@ public class ActivityMessages {
     }
 
     private Batch batch(java.sql.ResultSet rs,int n)throws java.sql.SQLException{
-        return new Batch(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getTimestamp(6).toInstant().toString());
+        return new Batch(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getTimestamp(6).toInstant().toString(),rs.getString(7),rs.getString(8));
     }
 
     private List<Task> tasks(Identity user,String id,String batch){
         return db.sql("""
-                SELECT t.id,t.address,t.state,t.reason,EXISTS(SELECT 1 FROM activity_message_task n WHERE n.retry_of=t.id)
+                SELECT t.id,t.address,t.state,t.reason,EXISTS(SELECT 1 FROM activity_message_task n WHERE n.retry_of=t.id),t.attempt_id,t.provider_ref
                 FROM activity_message_task t WHERE t.tenant_id=:tenant AND t.activity_id=:id AND t.batch_id=:batch ORDER BY t.id
                 """).param("tenant",user.tenant()).param("id",id).param("batch",batch)
-                .query((rs,i)->new Task(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getBoolean(5))).list();
+                .query((rs,i)->new Task(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getBoolean(5),rs.getString(6),rs.getString(7))).list();
     }
 
     private ObjectNode summarize(Identity user,String id,Batch batch,boolean detail){
         var tasks=tasks(user,id,batch.id());
-        long failed=tasks.stream().filter(t->t.state().equals("FAILED")).count(),retryable=tasks.stream().filter(t->t.state().equals("FAILED")&&!t.retried()).count();
+        boolean mock=batch.transport().equals("MOCK");
+        long failed=tasks.stream().filter(t->Set.of("FAILED","REJECTED","UNDELIVERED").contains(t.state())).count();
+        long retryable=tasks.stream().filter(t->t.state().equals("FAILED")&&!t.retried()).count();
         long completed=tasks.stream().filter(t->t.state().equals("RECEIPT")).count();
+        long accepted=tasks.stream().filter(t->t.state().equals("ACCEPTED")).count();
+        long unknown=tasks.stream().filter(t->t.state().equals("UNKNOWN")).count();
+        long pending=tasks.stream().filter(t->Set.of("QUEUED","SENDING").contains(t.state())).count();
         var result=json.createObjectNode().put("id",batch.id()).put("batch",batch.request())
-                .put("activityId",id).put("channel",channelLabel(batch.channel())).put("time",batch.time())
-                .put("kind",switch(batch.kind()){case "TEST"->"模板试发";case "RETRY"->"邀请重试";default->"正式邀请（模拟）";})
+                .put("activityId",id).put("channel",channelLabel(batch.channel())).put("time",batch.time()).put("transport",batch.transport())
+                .put("kind",switch(batch.kind()){case "TEST"->"模板试发";case "TEST_R"->"试发重试";case "RETRY"->"邀请重试";default->mock?"正式邀请（模拟）":"正式邀请";})
                 .put("total",tasks.size()).put("failed",failed).put("retryable",retryable).put("completed",completed)
-                .put("status",failed+completed<tasks.size()?"模拟处理中":failed>0?"模拟完成，有失败":"模拟回执已记录");
+                .put("accepted",accepted).put("unknown",unknown).put("pending",pending)
+                .put("status",mock?(pending+accepted>0?"模拟处理中":unknown>0?"模拟状态待核对":failed>0?"模拟完成，有失败":"模拟回执已记录"):
+                        pending>0?"处理中":unknown>0?"结果未知，待核对":accepted>0?"供应商已受理，未确认送达":failed>0?"已处理，有失败":"已记录送达回执");
         if(detail){
-            result.put("content",batch.content());
+            result.put("content",batch.content()).put("subject",batch.subject());
             var rows=result.putArray("records");
-            for(var t:tasks)rows.addObject().put("address",t.address()).put("reason",t.reason())
+            for(var t:tasks)rows.addObject().put("address",t.address()).put("reason",t.reason()).put("attemptId",t.attempt()).put("providerRef",t.providerRef())
                     .put("state",switch(t.state()){
-                        case "FAILED"->t.retried()?"模拟失败（已重试）":"模拟失败（可重试）";
-                        case "ACCEPTED"->"模拟受理";case "RECEIPT"->"模拟回执成功";default->"排队中";});
+                        case "FAILED"->(mock?"模拟失败":"明确拒绝")+(t.retried()?"（已重试）":"（可重试）");
+                        case "REJECTED"->"明确失败（不可重试）";case "UNDELIVERED"->"供应商回执未送达";
+                        case "UNKNOWN"->"结果未知，禁止直接重发";case "SENDING"->"请求处理中";
+                        case "ACCEPTED"->mock?"模拟受理":"供应商受理，未确认送达";
+                        case "RECEIPT"->mock?"模拟回执成功":"供应商回执已送达";default->"排队中";});
         }
         return result;
-    }
-
-    @Scheduled(fixedDelay=750)
-    @Transactional
-    public void advanceMockQueue(){
-        if(transports.size()!=1)return;
-        db.sql("""
-                UPDATE activity_message_task SET state=IF(mock_fail,'FAILED','RECEIPT'),
-                  reason=IF(mock_fail,'模拟供应商暂时失败','') WHERE state='ACCEPTED' AND due_at<=CURRENT_TIMESTAMP(6)
-                ORDER BY due_at,id LIMIT 2000
-                """).update();
-        db.sql("""
-                UPDATE activity_message_task SET state='ACCEPTED',due_at=TIMESTAMPADD(SECOND,2,CURRENT_TIMESTAMP(6))
-                WHERE state='QUEUED' AND due_at<=CURRENT_TIMESTAMP(6) ORDER BY due_at,id LIMIT 2000
-                """).update();
     }
 
     private boolean replayed(Identity user,String activity,String request,String fingerprint){
@@ -281,10 +282,10 @@ public class ActivityMessages {
         db.sql("INSERT INTO activity_message_request (tenant_id,activity_id,request_id,fingerprint,kind) VALUES (:tenant,:id,:request,:fingerprint,:kind)")
                 .param("tenant",user.tenant()).param("id",id).param("request",request).param("fingerprint",fingerprint).param("kind",kind).update();
     }
-    private String insertBatch(Identity user,String id,String request,String channel,String content){
+    private String insertBatch(Identity user,String id,String request,String channel,String mode,String subject,String content){
         String batch=uuid();
-        db.sql("INSERT INTO activity_message_batch (tenant_id,activity_id,id,request_id,channel,content) VALUES (:tenant,:activity,:id,:request,:channel,:content)")
-                .param("tenant",user.tenant()).param("activity",id).param("id",batch).param("request",request).param("channel",channel).param("content",content).update();
+        db.sql("INSERT INTO activity_message_batch (tenant_id,activity_id,id,request_id,channel,content,transport,subject) VALUES (:tenant,:activity,:id,:request,:channel,:content,:mode,:subject)")
+                .param("tenant",user.tenant()).param("activity",id).param("id",batch).param("request",request).param("channel",channel).param("content",content).param("mode",mode).param("subject",subject).update();
         return batch;
     }
     private void insertTask(Identity user,String activity,String batch,String address,boolean fail,Long retry){

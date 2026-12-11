@@ -4,7 +4,7 @@ import {status,phonePattern,type Activity,type Delivery,type Survey} from './mod
 export const trialKey=(s:Survey)=>s.id+':'+s.version
 export function activityGuide(a:Activity,s:Survey|undefined,deliveries:Delivery[],recovered:number){
   const errors=s?checkSurvey(s).filter(i=>i.level==='错误'):[], state=status(a)
-  const sent=a.hasFormalBatch??deliveries.some(d=>d.kind==='正式邀请（模拟）')
+  const sent=a.hasFormalBatch??deliveries.some(d=>d.kind==='正式邀请（模拟）'||d.kind==='正式邀请')
   const ended=state==='已结束'||state==='已归档'
   const tasks=[
     {key:'basic',label:'基本信息',done:!!a.name.trim()&&Date.parse(a.start)<Date.parse(a.end)&&a.channels.length>0,description:'填写活动名称、作答时间和邀请方式。',action:'完善活动信息'},

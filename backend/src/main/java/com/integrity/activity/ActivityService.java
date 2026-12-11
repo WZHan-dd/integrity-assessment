@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,15 +24,18 @@ public class ActivityService {
     private final JdbcClient db;
     private final ObjectMapper json;
     private final QuestionnaireValidation validator;
+    private final boolean otpEnabled;
 
-    ActivityService(JdbcClient db, ObjectMapper json, QuestionnaireValidation validator) {
+    ActivityService(JdbcClient db, ObjectMapper json, QuestionnaireValidation validator,
+                    @Value("${integrity.otp.enabled:false}") boolean otpEnabled) {
         this.db = db;
         this.json = json;
         this.validator = validator;
+        this.otpEnabled = otpEnabled;
     }
 
     record Row(String id, String slug, String name, String state, int revision, String surveyId,
-               Integer surveyVersion, int publication, JsonNode config) {}
+               Integer surveyVersion, int publication, JsonNode config, String tenant) {}
     public record Person(String name, String phone, String email, String group) {}
     record RowResult(int line, Person person, String error) {}
     record RosterImportRow(int line, Person person) {}
@@ -41,7 +45,7 @@ public class ActivityService {
         String query = clean(search, 200, "search");
         if (!Set.of("", "草稿", "未开始", "进行中", "已结束", "已归档").contains(filter)) throw invalid("filter", "活动状态无效");
         return db.sql("""
-                SELECT id,slug,name,state,revision,survey_id,survey_version,publication_no,configuration
+                SELECT id,slug,name,state,revision,survey_id,survey_version,publication_no,configuration,tenant_id
                 FROM assessment_activity WHERE tenant_id=:tenant AND state <> 'DELETED'
                 AND LOCATE(:search,name)>0 ORDER BY created_at DESC,id DESC
                 """).param("tenant",user.tenant()).param("search",query).query(this::row).list().stream()
@@ -53,7 +57,7 @@ public class ActivityService {
 
     Row find(String tenant,String id,boolean lock) {
         return db.sql("""
-                SELECT id,slug,name,state,revision,survey_id,survey_version,publication_no,configuration
+                SELECT id,slug,name,state,revision,survey_id,survey_version,publication_no,configuration,tenant_id
                 FROM assessment_activity WHERE tenant_id=:tenant AND id=:id AND state <> 'DELETED'
                 """+(lock?" FOR UPDATE":"")).param("tenant",tenant).param("id",id).query(this::row)
                 .optional().orElseThrow(() -> new ApiException(404,"活动不存在","id"));
@@ -61,19 +65,24 @@ public class ActivityService {
 
     private Row row(java.sql.ResultSet rs, int n) throws java.sql.SQLException {
         return new Row(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getInt(5),
-                rs.getString(6),rs.getObject(7,Integer.class),rs.getInt(8),json.readTree(rs.getString(9)));
+                rs.getString(6),rs.getObject(7,Integer.class),rs.getInt(8),json.readTree(rs.getString(9)),rs.getString(10));
     }
 
     @Transactional(readOnly = true)
     public ObjectNode publicInfo(String slug) {
-        Row r=db.sql("""
-                SELECT id,slug,name,state,revision,survey_id,survey_version,publication_no,configuration
-                FROM assessment_activity WHERE slug=:slug AND state IN ('PUBLISHED','ENDED','ARCHIVED')
-                """).param("slug",slug).query(this::row).optional()
-                .orElseThrow(() -> new ApiException(404,"活动未公开或链接无效","slug"));
-        return json.createObjectNode().put("name",r.name()).put("status",state(r))
+        Row r=publicRow(slug,false).orElseThrow(() -> new ApiException(404,"活动未公开或链接无效","slug"));
+        var info=json.createObjectNode().put("name",r.name()).put("status",state(r))
                 .put("start",r.config().path("start").asString()).put("end",r.config().path("end").asString())
                 .put("submissionsEnabled",false);
+        if(otpEnabled&&state(r).equals("进行中"))info.put("verificationEnabled",true);
+        return info;
+    }
+
+    Optional<Row> publicRow(String slug,boolean lock){
+        return db.sql("""
+                SELECT id,slug,name,state,revision,survey_id,survey_version,publication_no,configuration,tenant_id
+                FROM assessment_activity WHERE slug=:slug AND state IN ('PUBLISHED','ENDED','ARCHIVED')
+                """+(lock?" FOR UPDATE":"")).param("slug",slug).query(this::row).optional();
     }
 
     @Transactional
@@ -338,6 +347,11 @@ public class ActivityService {
                 .orElseThrow(()->invalid("activity-survey","指定的问卷版本不存在或已删除"));
     }
 
+    private boolean hasVerification(String tenant,String id){
+        return db.sql("SELECT EXISTS(SELECT 1 FROM activity_verification_challenge WHERE tenant_id=:tenant AND activity_id=:id)")
+                .param("tenant",tenant).param("id",id).query(Boolean.class).single();
+    }
+
     private boolean formalBatch(String tenant,String id){
         return db.sql("SELECT EXISTS(SELECT 1 FROM activity_message_request WHERE tenant_id=:tenant AND activity_id=:id AND kind='FORMAL')")
                 .param("tenant",tenant).param("id",id).query(Boolean.class).single();
@@ -346,7 +360,7 @@ public class ActivityService {
     private Map<String,Boolean> allowed(Identity user,Row row){
         boolean write=user.permissions().contains("integrity:activity:write"), draft=row.state().equals("DRAFT");
         boolean live=canSend(row), ended=state(row).equals("已结束");
-        return Map.of("draft",write&&draft,"remove",write&&draft,"retract",write&&live&&!formalBatch(user.tenant(),row.id()),
+        return Map.of("draft",write&&draft,"remove",write&&draft,"retract",write&&live&&!formalBatch(user.tenant(),row.id())&&!hasVerification(user.tenant(),row.id()),
                 "end",write&&live,"archive",write&&ended,"restore",write&&row.state().equals("ARCHIVED"),
                 "send",live&&user.permissions().contains("integrity:message:send"),"copy",write,
                 "rosterEdit",draft&&user.permissions().contains("integrity:roster:write"),"export",user.permissions().contains("integrity:roster:export"));

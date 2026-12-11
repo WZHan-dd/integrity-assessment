@@ -15,8 +15,9 @@ export interface SendRequest {
   bodies:Record<Channel,string>
   test:Record<Channel,string>
   testOnly:boolean
+  subject?:string
 }
-export interface SendPreview {link:string;channels:{channel:Channel;content:string;eligible:number;skipped:number}[]}
+export interface SendPreview {link:string;channels:{channel:Channel;content:string;eligible:number;skipped:number;transport?:string}[]}
 export const activityApi={
   list:(search='',status='')=>callApi<Activity[]>(root+'?'+new URLSearchParams({search,status})),
   get:(id:string)=>callApi<Activity>(path(id)),
@@ -31,7 +32,9 @@ export const activityApi={
   importRoster:(id:string,rows:ImportRow[],replace:boolean,revision?:number)=>callApi<Activity&{importRows:ImportRow[]}>(path(id)+'/roster/import','POST',{rows,replace,revision}),
   operations:(id:string)=>callApi<Operation[]>(path(id)+'/operations'),
   exportRoster:(id:string)=>callApi<Contact[]>(path(id)+'/roster/export'),
-  publicInfo:(slug:string)=>callApi<{name:string;status:string;start:string;end:string;submissionsEnabled:boolean}>('/public-api/integrity/activities/'+encodeURIComponent(slug)),
+  publicInfo:(slug:string)=>callApi<{name:string;status:string;start:string;end:string;submissionsEnabled:boolean;verificationEnabled?:boolean}>('/public-api/integrity/activities/'+encodeURIComponent(slug)),
+  requestVerification:(slug:string,phone:string)=>callApi<{challengeId:string;retryAfterSeconds:number}>('/public-api/integrity/activities/'+encodeURIComponent(slug)+'/otp/request','POST',{phone}),
+  verifyCode:(slug:string,challengeId:string,code:string)=>callApi<{verified:boolean}>('/public-api/integrity/activities/'+encodeURIComponent(slug)+'/otp/verify','POST',{challengeId,code}),
   listTemplates:()=>callApi<Template[]>(templates),
   saveTemplate:(t:Template)=>callApi<Template>(templates+(t.revision?'/'+encodeURIComponent(t.id):''),t.revision?'PUT':'POST',t),
   copyTemplate:(t:Template)=>callApi<Template>(templates+'/'+encodeURIComponent(t.id)+'/copy','POST'),

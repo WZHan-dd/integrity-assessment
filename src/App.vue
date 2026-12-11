@@ -31,7 +31,7 @@ onMounted(()=>{
   if(localDemo)window.addEventListener('storage',refresh)
   void loadSurveys();void loadActivities();void loadTemplates()
   updateTimer=window.setInterval(()=>{
-    if(detailId.value&&tab.value==='消息发送'&&deliveries.value.some(d=>d.status==='模拟处理中'))void loadBatches(detailId.value,true)
+    if(detailId.value&&tab.value==='消息发送'&&deliveries.value.some(d=>d.status==='模拟处理中'||(d.pending??0)>0))void loadBatches(detailId.value,true)
   },1200)
 })
 onUnmounted(()=>{window.removeEventListener('storage',refresh);clearInterval(updateTimer)})
@@ -370,10 +370,10 @@ async function removeTemplate(t:Template){
 function deliver(items:Delivery[]){
   if(!detail.value)return
   deliveries.value=[...items,...deliveries.value.filter(row=>!items.some(item=>item.id===row.id))]
-  detail.value.hasFormalBatch=detail.value.hasFormalBatch||items.some(i=>i.kind==='正式邀请（模拟）')
+  detail.value.hasFormalBatch=detail.value.hasFormalBatch||items.some(i=>i.kind==='正式邀请（模拟）'||i.kind==='正式邀请')
   if(detail.value.hasFormalBatch&&detail.value.allowed)detail.value.allowed.retract=false
   void loadBatches(detail.value.id)
-  ElMessage.success('发送批次已入队（模拟通道）')
+  ElMessage.success('发送批次已入队，请查看通道及结果')
 }
 const retryRequests=new Map<string,string>()
 async function retry(row:Delivery){
@@ -463,9 +463,9 @@ async function openBatch(row:Delivery){
             <div v-else-if="tab==='调查对象'"><h2>{{detail.published?'已冻结白名单':'活动白名单'}}</h2><p class="muted spaced">共 {{totalPeople(detail)}} 人。{{detail.published?'发布后名单锁定，初始名单快照保留。':'可在当前活动内直接维护名单。'}}</p><Whitelist :people="detail.people"  :editable="!!allowed(detail).rosterEdit" :can-export="allowed(detail).export" @export="exportWhitelist(detail)" @change="value=>detail&&changeWhitelist(detail,value)" @import="importTarget='detail'" @pick="pickPeople"/></div>
             <div v-else-if="tab==='消息发送'">
               <div class="section-title"><h2>消息发送</h2><el-button v-if="allowed(detail).send" type="primary" @click="batch=true">新建群发任务</el-button></div>
-              <p class="muted">模拟通道 · 已记录模拟成功回执 {{deliveries.reduce((n,d)=>n+(d.completed??0),0)}} 条 · 实际短信和邮件未发送</p>
+              <p class="muted">真实通道的受理记录不代表终端送达。模拟回执单独标识。</p>
               <MessageBatch v-if="batch&&detail" :activity="detail" :templates="templates" @close="batch=false" @deliver="deliver"/>
-              <h3 class="spaced">消息批次</h3><el-table :data="deliveries" empty-text="暂无发送记录"><el-table-column prop="time" label="时间" min-width="150"/><el-table-column label="批次" width="100"><template #default="{row}">{{row.batch?.slice(0,8)||'—'}}</template></el-table-column><el-table-column prop="channel" label="渠道" width="75"/><el-table-column prop="kind" label="用途" min-width="130"/><el-table-column prop="total" label="总计" width="75"/><el-table-column prop="failed" label="失败" width="75"/><el-table-column prop="status" label="批次状态" min-width="140"/><el-table-column label="操作" width="145"><template #default="{row}"><el-button link type="primary" @click="openBatch(row)">发送明细</el-button><el-button v-if="row.retryable&&allowed(detail).send" link type="primary" @click="retry(row)">重试失败</el-button></template></el-table-column></el-table>
+              <h3 class="spaced">消息批次</h3><el-table :data="deliveries" empty-text="暂无发送记录"><el-table-column prop="time" label="时间" min-width="150"/><el-table-column label="批次" width="100"><template #default="{row}">{{row.batch?.slice(0,8)||'—'}}</template></el-table-column><el-table-column prop="channel" label="渠道" width="75"/><el-table-column prop="kind" label="用途" min-width="130"/><el-table-column prop="total" label="总计" width="75"/><el-table-column prop="failed" label="失败" width="75"/><el-table-column prop="transport" label="通道" width="110"/><el-table-column prop="status" label="批次状态" min-width="180"/><el-table-column label="操作" width="145"><template #default="{row}"><el-button link type="primary" @click="openBatch(row)">发送明细</el-button><el-button v-if="row.retryable&&allowed(detail).send" link type="primary" @click="retry(row)">重试失败</el-button></template></el-table-column></el-table>
             </div>
             <div v-else-if="tab==='测评结果'"><el-alert title="正式作答及回收统计尚未开放。试答内容不保存。" type="info" :closable="false"/></div>
           </section>
@@ -502,7 +502,7 @@ async function openBatch(row:Delivery){
   <el-dialog :model-value="!!contact" :title="originalPhone?'编辑联系人':'新增联系人'" width="min(480px,94vw)" @close="contact=undefined"><el-form v-if="contact" label-position="top"><el-form-item label="姓名" required><el-input v-model.trim="contact.name"/></el-form-item><el-form-item label="手机号" required><el-input v-model.trim="contact.phone"/></el-form-item><el-form-item label="邮箱"><el-input v-model.trim="contact.email"/></el-form-item><el-form-item label="分组"><el-input v-model.trim="contact.group"/></el-form-item></el-form><template #footer><el-button @click="contact=undefined">取消</el-button><el-button type="primary" @click="saveContact">保存联系人</el-button></template></el-dialog>
   <el-dialog :model-value="!!versionList" title="问卷版本" width="min(520px,94vw)" @close="versionList=undefined"><el-table :data="versionList??[]"><el-table-column prop="version" label="版本"/><el-table-column prop="name" label="问卷名称"/><el-table-column label="操作"><template #default="{row}"><el-button link type="primary" @click="versionList=undefined;showPreview(row)">预览版本</el-button></template></el-table-column></el-table></el-dialog>
   <el-dialog v-model="showOperations" title="最近 100 条活动操作记录" width="min(760px,96vw)"><el-table :data="operationLog"><el-table-column prop="time" label="时间"/><el-table-column prop="actor" label="操作者"/><el-table-column prop="summary" label="摘要"/></el-table></el-dialog>
-  <el-dialog :model-value="!!record" title="批次发送明细" width="min(730px,96vw)" @close="record=undefined"><p class="rule-text message-preview">{{record?.content}}</p><el-table :data="record?.records??[]" max-height="380"><el-table-column prop="address" label="接收地址"/><el-table-column prop="state" label="发送状态"/><el-table-column prop="reason" label="原因"/></el-table></el-dialog>
+  <el-dialog :model-value="!!record" title="批次发送明细" width="min(730px,96vw)" @close="record=undefined"><p class="rule-text message-preview">{{record?.subject ? record.subject+' · ' : ''}}{{record?.content}}</p><el-table :data="record?.records??[]" max-height="380"><el-table-column prop="address" label="接收地址"/><el-table-column prop="state" label="发送状态"/><el-table-column prop="reason" label="原因"/><el-table-column prop="providerRef" label="供应商编号"/><el-table-column prop="attemptId" label="请求编号" min-width="180"/></el-table></el-dialog>
   <el-dialog :model-value="!!publishIssues" title="发布前问卷与活动检查" width="min(720px,94vw)" @close="publishIssues=undefined"><CheckList v-if="publishIssues&&currentSurvey" :issues="publishIssues" :survey="currentSurvey" @fix="fixPublish"/></el-dialog>
 </div>
 </template>

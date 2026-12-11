@@ -1,0 +1,61 @@
+# Include inside nginx http {}. Replace .invalid names and certificate paths.
+limit_req_zone $binary_remote_addr zone=integrity_otp:10m rate=6r/m;
+limit_req_zone $binary_remote_addr zone=integrity_admin:10m rate=12r/s;
+
+server {
+    # Replace the loopback bind with the approved VPN/private address.
+    listen 127.0.0.1:443 ssl;
+    server_name admin-survey.example.invalid;
+    ssl_certificate /etc/ssl/integrity/admin-fullchain.pem;
+    ssl_certificate_key /etc/ssl/integrity/admin-key.pem;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    root /opt/integrity/current/web;
+    client_max_body_size 8m;
+
+    # Add the company-approved VPN CIDR before deny all.
+    satisfy all;
+    allow 127.0.0.1;
+    deny all;
+    auth_basic "Integrity operators";
+    auth_basic_user_file /etc/integrity/admin.htpasswd;
+
+    location ^~ /internal/ { return 404; }
+    location ^~ /public-api/ { return 404; }
+    location ^~ /s/ { return 404; }
+    location ^~ /admin-api/integrity/ {
+        limit_req zone=integrity_admin burst=20 nodelay;
+        proxy_set_header Host $host;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Origin $http_origin;
+        proxy_pass http://127.0.0.1:4181;
+    }
+    location ^~ /admin-api/ { return 404; }
+    location / { try_files $uri /index.html; }
+}
+
+server {
+    listen 443 ssl;
+    server_name survey.example.invalid;
+    ssl_certificate /etc/ssl/integrity/public-fullchain.pem;
+    ssl_certificate_key /etc/ssl/integrity/public-key.pem;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header Referrer-Policy "no-referrer" always;
+    access_log off;
+    root /opt/integrity/current/web;
+    client_max_body_size 8k;
+
+    location ~ "^/public-api/integrity/activities/[0-9a-f-]{36}$" {
+        limit_except GET { deny all; }
+        proxy_set_header Authorization "";
+        proxy_pass http://127.0.0.1:4181;
+    }
+    location ~ "^/public-api/integrity/activities/[0-9a-f-]{36}/otp/(request|verify)$" {
+        limit_except POST { deny all; }
+        limit_req zone=integrity_otp burst=3 nodelay;
+        proxy_set_header Authorization "";
+        proxy_pass http://127.0.0.1:4181;
+    }
+    location ~ "^/s/[0-9a-f-]{36}$" { try_files /index.html =404; }
+    location ^~ /assets/ { try_files $uri =404; }
+    location / { return 404; }
+}

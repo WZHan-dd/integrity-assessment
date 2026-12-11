@@ -8,7 +8,7 @@ export interface Activity { id:string; name:string; description:string; surveyId
 export type ActivityStatus='草稿'|'未开始'|'进行中'|'已结束'|'已归档'
 export interface ActivityPermissions {draft:boolean;remove:boolean;retract:boolean;end:boolean;archive:boolean;restore:boolean;send:boolean;copy?:boolean;rosterEdit?:boolean;export?:boolean}
 export interface Response { id:string; activityId:string; answers:Record<string,Answer> }
-export interface Delivery { id:string; activityId:string; channel:string; kind:string; total:number; failed:number; time:string; retryable?:number; status?:string; completed?:number; batch?:string; records?:RecipientDelivery[]; content?:string }
+export interface Delivery { id:string; activityId:string; channel:string; kind:string; total:number; failed:number; time:string; retryable?:number; status?:string; completed?:number; accepted?:number; pending?:number; unknown?:number; transport?:string; subject?:string; batch?:string; records?:RecipientDelivery[]; content?:string }
 export const uid = () => crypto.randomUUID()
 export const clone = <T>(value:T):T => JSON.parse(JSON.stringify(value))
 export const question = (type:Question['type']):Question => ({id:uid(),type,title:'',required:type!=='说明文字',options:['选项一','选项二'],rows:['服务规范','沟通透明'],source:'',equals:'',jump:'',jumpValue:''})
