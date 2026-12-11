@@ -1,5 +1,5 @@
 import {callApi} from './questionnaire-api'
-import type {Activity,Contact,Delivery} from './model'
+import type {Activity,Contact,Delivery,Survey} from './model'
 import type {Template,Channel} from './messages'
 
 const root='/admin-api/integrity/activities'
@@ -17,13 +17,15 @@ export interface SendRequest {
   testOnly:boolean
   subject?:string
 }
-export interface SendPreview {link:string;channels:{channel:Channel;content:string;eligible:number;skipped:number;transport?:string}[]}
+export interface SendPreview {link:string;subject?:string;peopleCount:number;channels:{channel:Channel;content:string;eligible:number;skipped:number;transport?:string}[]}
 export const activityApi={
   list:(search='',status='')=>callApi<Activity[]>(root+'?'+new URLSearchParams({search,status})),
   get:(id:string)=>callApi<Activity>(path(id)),
-  save:(a:Activity,publish=false)=>{
+  reserve:(a:Activity)=>callApi<Activity>(root+'/drafts/'+encodeURIComponent(a.id),'PUT',a),
+  saveSurvey:(a:Activity,survey:Survey)=>callApi<Activity>(path(a.id)+'/draft-survey','PUT',{revision:a.revision,survey}),
+  save:(a:Activity,publish=false,withRoster=true)=>{
     const base=a.revision?path(a.id):root
-    return callApi<Activity>(base+(publish?'/publish':''),publish||!a.revision?'POST':'PUT',a)
+    return callApi<Activity>(base+(publish?'/publish':''),publish||!a.revision?'POST':'PUT',withRoster?a:{...a,people:undefined})
   },
   check:(a:Activity)=>callApi<null>(root+'/check','POST',a),
   command:(id:string,action:string)=>callApi<Activity|null>(path(id)+'/commands/'+encodeURIComponent(action),'POST'),

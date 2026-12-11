@@ -7,12 +7,19 @@ import CheckList from './CheckList.vue'
 import LogicPanel from './LogicPanel.vue'
 import QuestionImport from './QuestionImport.vue'
 const props=defineProps<{survey:Survey; initialIssue?:Issue; initialImport?:boolean; initialRequest?:boolean;serverIssue?:{field:string;message:string};saving?:boolean}>()
-const emit=defineEmits<{save:[Survey];preview:[Survey, 'mobile'|'desktop'];back:[]}>()
+const emit=defineEmits<{save:[Survey];preview:[Survey, 'mobile'|'desktop'];back:[];dirty:[boolean]}>()
 const draft=ref(upgrade(props.survey))
 const sourceOpen=ref(false)
 const selected=ref(0), checking=ref(false), logic=ref(false), importing=ref(!!props.initialImport)
 const focus=ref(''), focusedRule=ref('')
-watch(()=>props.survey,value=>{draft.value=upgrade(value);selected.value=0})
+const savedStamp=ref(JSON.stringify(draft.value))
+watch(()=>props.survey,value=>{
+  const previous=draft.value.questions[selected.value]?.id
+  draft.value=upgrade(value)
+  savedStamp.value=JSON.stringify(draft.value)
+  selected.value=Math.max(0,draft.value.questions.findIndex(q=>q.id===previous))
+})
+watch(()=>JSON.stringify(draft.value)!==savedStamp.value,dirty=>emit('dirty',dirty))
 const current=computed(()=>draft.value.questions[selected.value])
 const issues=computed(()=>checkSurvey(draft.value))
 function add(type:Question['type']){draft.value.questions.push(question(type));selected.value=draft.value.questions.length-1;focus.value='title';void scroll('title')}
@@ -80,7 +87,7 @@ function preview(mode:'mobile'|'desktop'){
 }
 </script>
 <template>
-<section>
+<section :inert="saving">
   <div class="page-title"><div><h1>问卷编辑器</h1><p>设置题目与作答逻辑，然后在移动端试答。</p></div><div class="inline"><el-button @click="emit('back')">返回</el-button><el-button :loading="verifying" @click="check">问卷检查</el-button><el-button @click="preview('desktop')">电脑端预览</el-button><el-button @click="preview('mobile')">移动端预览</el-button><el-button type="primary" :loading="saving" @click="emit('save',clone(draft))">保存问卷</el-button></div></div>
   <el-alert v-if="serverIssue" :title="serverIssue.message" type="error" :closable="false" class="spaced"/>
   <div class="inline editor-tools"><el-button @click="importing=true">从材料识别</el-button><el-button v-if="draft.sourceMaterial" @click="sourceOpen=true">查看原始材料</el-button><el-button @click="logic=true">整卷逻辑（{{draft.rules?.length??0}}）</el-button><span class="muted">可保存草稿，预览与发布前会检查完整性。</span></div>

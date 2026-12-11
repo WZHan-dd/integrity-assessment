@@ -36,6 +36,6 @@ start_probe --spring.flyway.target=2 --integrity.messages.worker-enabled=false
 INSERT INTO $test_db.questionnaire_version (tenant_id,questionnaire_id,version_no,definition) VALUES ('local','00000000-0000-4000-8000-000000000001',1,JSON_OBJECT('name','升级探针','description','','questions',JSON_ARRAY(),'rules',JSON_ARRAY()));"
 stop_probe
 start_probe
-[[ "$("${admin[@]}" "SELECT GROUP_CONCAT(version ORDER BY installed_rank) FROM $test_db.flyway_schema_history WHERE success=1;")" == "1,2,3,4,5,6" ]]
+[[ "$("${admin[@]}" "SELECT GROUP_CONCAT(version ORDER BY installed_rank) FROM $test_db.flyway_schema_history WHERE success=1;")" == "1,2,3,4,5,6,7" ]]
 [[ "$("${admin[@]}" "SELECT COUNT(*) FROM $test_db.questionnaire q JOIN $test_db.questionnaire_version v ON v.questionnaire_id=q.id AND v.tenant_id=q.tenant_id AND q.current_version=v.version_no WHERE q.deleted_at IS NULL AND JSON_UNQUOTE(JSON_EXTRACT(v.definition,'$.name'))='升级探针';")" == "1" ]]
-printf 'MySQL 空库 V1/V2 初始化、V2→V6 增量迁移及原问卷记录保留通过\n'
+printf 'MySQL 空库 V1/V2 初始化、V2→V7 增量迁移及原问卷记录保留通过\n'

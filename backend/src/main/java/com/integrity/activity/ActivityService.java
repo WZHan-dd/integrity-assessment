@@ -1,6 +1,7 @@
 package com.integrity.activity;
 
 import com.integrity.questionnaire.QuestionnaireValidation;
+import com.integrity.questionnaire.QuestionnaireService;
 import com.integrity.security.IdentityAdapter.Identity;
 import com.integrity.web.ApiException;
 import java.time.LocalDateTime;
@@ -25,12 +26,14 @@ public class ActivityService {
     private final ObjectMapper json;
     private final QuestionnaireValidation validator;
     private final boolean otpEnabled;
+    private final QuestionnaireService questionnaires;
 
-    ActivityService(JdbcClient db, ObjectMapper json, QuestionnaireValidation validator,
+    ActivityService(JdbcClient db, ObjectMapper json, QuestionnaireValidation validator, QuestionnaireService questionnaires,
                     @Value("${integrity.otp.enabled:false}") boolean otpEnabled) {
         this.db = db;
         this.json = json;
         this.validator = validator;
+        this.questionnaires = questionnaires;
         this.otpEnabled = otpEnabled;
     }
 
@@ -89,6 +92,48 @@ public class ActivityService {
     }
 
     @Transactional
+    ObjectNode reserve(Identity user, String id, JsonNode input) {
+        var settings=config(input);
+        db.sql("""
+                INSERT INTO assessment_activity (tenant_id,id,slug,name,configuration)
+                VALUES (:tenant,:id,:slug,'',:configuration)
+                ON DUPLICATE KEY UPDATE id=assessment_activity.id
+                """).param("tenant",user.tenant()).param("id",id).param("slug",uuid()).param("configuration",settings.toString()).update();
+        draft(find(user.tenant(),id,true));
+        return get(user,id);
+    }
+
+    @Transactional
+    ObjectNode saveDraftSurvey(Identity user,String id,JsonNode input) {
+        Row row=find(user.tenant(),id,true);
+        draft(row);
+        if(input.path("revision").asInt(-1)!=row.revision())
+            throw conflict("revision","活动已更新，请重新打开再编辑");
+        JsonNode definition=input.path("survey");
+        int expected=definition.path("version").asInt(-1);
+        if(expected<0)throw invalid("version","问卷版本无效");
+        boolean existing=expected>0;
+        if(existing&&(!definition.path("id").asString().equals(row.surveyId())||!Objects.equals(expected,row.surveyVersion())))
+            throw conflict("version","活动所选问卷已变化，请重新打开");
+        boolean owned=existing&&row.config().path("editableSurvey").asString().equals(row.surveyId())
+                && !db.sql("""
+                        SELECT EXISTS(SELECT 1 FROM assessment_activity
+                        WHERE tenant_id=:tenant AND survey_id=:survey AND id<>:id AND state<>'DELETED')
+                        """).param("tenant",user.tenant()).param("survey",row.surveyId()).param("id",id).query(Boolean.class).single();
+        ObjectNode saved=owned?questionnaires.update(user.tenant(),UUID.fromString(row.surveyId()),definition)
+                :questionnaires.create(user.tenant(),definition);
+        String survey=saved.path("id").asString();
+        var settings=((ObjectNode)row.config()).deepCopy().put("editableSurvey",survey);
+        db.sql("""
+                UPDATE assessment_activity SET survey_id=:survey,survey_version=:version,
+                  configuration=:settings,revision=revision+1 WHERE tenant_id=:tenant AND id=:id
+                """).param("survey",survey).param("version",saved.path("version").asInt())
+                .param("settings",settings.toString()).param("tenant",user.tenant()).param("id",id).update();
+        audit(user,id,"SAVE_SURVEY","保存活动草稿问卷");
+        return get(user,id);
+    }
+
+    @Transactional
     ObjectNode save(Identity user,String id,JsonNode input,boolean publish) {
         Row old=id==null?null:find(user.tenant(),id,true);
         if(old!=null) {
@@ -96,7 +141,7 @@ public class ActivityService {
             if(input.path("revision").asInt(-1)!=old.revision()) throw conflict("revision","活动已更新，请重新打开再编辑");
         }
         String name=clean(input.path("name").asString(),200,"activity-name");
-        if(name.isEmpty())throw invalid("activity-name","请输入活动名称");
+        if(publish&&name.isEmpty())throw invalid("activity-name","请输入活动名称");
         String surveyId=input.path("surveyId").asString();
         Integer version=input.path("surveyVersion").isIntegralNumber()?input.path("surveyVersion").asInt():null;
         ObjectNode snapshot=null;
@@ -106,6 +151,8 @@ public class ActivityService {
             snapshot=questionnaire(user.tenant(),surveyId,version,!unchanged);
         } else version=null;
         ObjectNode config=config(input);
+        if(old!=null&&old.config().path("editableSurvey").asString().equals(surveyId)&&!surveyId.isEmpty())
+            config.put("editableSurvey",surveyId);
         String activityId=id==null?uuid():id;
         List<Person> people;
         if(input.has("people")) {
@@ -158,7 +205,8 @@ public class ActivityService {
         var config=json.createObjectNode().put("description",clean(input.path("description").asString(),8000,"activity-description"))
                 .put("start",clean(input.path("start").asString(),40,"activity-settings"))
                 .put("end",clean(input.path("end").asString(),40,"activity-settings"))
-                .put("otpMinutes",input.path("otpMinutes").asInt(5));
+                .put("otpMinutes",input.path("otpMinutes").asInt(5))
+                .put("wizardStep",Math.max(0,Math.min(3,input.path("wizardStep").asInt(0))));
         JsonNode channels=input.path("channels");
         if(!channels.isArray()||channels.size()>2)throw invalid("activity-settings","选择有效邀请渠道");
         Set<String> used=new HashSet<>();
@@ -184,6 +232,8 @@ public class ActivityService {
         Map<String,Boolean> allowed=allowed(user,row);
         if(action.equals("copy")){
             ObjectNode data=((ObjectNode)row.config()).deepCopy();
+            data.remove("editableSurvey");
+            data.put("wizardStep",0);
             data.put("name",row.name().substring(0,Math.min(row.name().length(),190))+"（副本）");
             data.put("start",now().truncatedTo(ChronoUnit.MINUTES).toString());
             data.put("end",now().plusDays(7).truncatedTo(ChronoUnit.MINUTES).toString());
@@ -315,6 +365,7 @@ public class ActivityService {
 
     private ObjectNode view(Identity user,Row row,boolean detail){
         ObjectNode out=((ObjectNode)row.config()).deepCopy();
+        out.remove("editableSurvey");
         out.put("id",row.id()).put("slug",row.slug()).put("name",row.name()).put("revision",row.revision())
                 .put("surveyId",Objects.toString(row.surveyId(),"")).put("surveyVersion",row.surveyVersion())
                 .put("status",state(row)).put("published",!row.state().equals("DRAFT"))

@@ -36,6 +36,18 @@ class ActivityController {
     @PreAuthorize("hasAuthority('integrity:activity:write')")
     ApiResponse<ObjectNode> update(@AuthenticationPrincipal Identity user,@PathVariable UUID id,@RequestBody JsonNode body){return ApiResponse.ok(service.save(user,id.toString(),body,false));}
 
+    @PutMapping(ROOT+"/drafts/{id}")
+    @PreAuthorize("hasAuthority('integrity:activity:write')")
+    ApiResponse<ObjectNode> reserve(@AuthenticationPrincipal Identity user,@PathVariable UUID id,@RequestBody JsonNode body){
+        return ApiResponse.ok(service.reserve(user,id.toString(),body));
+    }
+
+    @PutMapping(ROOT+"/{id}/draft-survey")
+    @PreAuthorize("hasAuthority('integrity:activity:write') and hasAuthority('integrity:questionnaire:write')")
+    ApiResponse<ObjectNode> draftSurvey(@AuthenticationPrincipal Identity user,@PathVariable UUID id,@RequestBody JsonNode body){
+        return ApiResponse.ok(service.saveDraftSurvey(user,id.toString(),body));
+    }
+
     @PostMapping({ROOT+"/publish",ROOT+"/{id}/publish"})
     @PreAuthorize("hasAuthority('integrity:activity:write')")
     ApiResponse<ObjectNode> publish(@AuthenticationPrincipal Identity user,@PathVariable(required=false) UUID id,@RequestBody JsonNode body){

@@ -153,3 +153,54 @@ test('publication rejects unreachable questions produced by mutually exclusive d
   assert.equal(result.status,422)
   assert.equal(result.data.field,'questions.1.logic')
 })
+
+test('draft reservation, atomic questionnaire revisions, and editing forks',async()=>{
+  const id=randomUUID(), url=root+path+'/'+id
+  const settings={name:'合成自动保存',description:'跨会话恢复',start:date(-10),end:date(120),channels:['短信','邮件'],wizardStep:1}
+  const reserve=root+path+'/drafts/'+id
+  const [first,repeated]=await Promise.all([call('PUT',reserve,settings),call('PUT',reserve,settings)])
+  assert.equal(first.status,200);assert.equal(repeated.status,200)
+  assert.equal(first.data.id,repeated.data.id)
+  assert.equal(first.data.revision,repeated.data.revision)
+  assert.equal((await call('PUT',url,{...settings,revision:1},'reader')).status,403)
+  let state=(await call('PUT',url,{...settings,revision:1})).data
+  assert.equal(state.wizardStep,1)
+  assert.equal((await call('GET',url)).data.description,settings.description)
+  assert.equal((await call('PUT',url,{...settings,revision:1})).status,409)
+  let definition={...q,version:0}
+  for(let i=1;i<=4;i++){
+    const saved=await call('PUT',url+'/draft-survey',{revision:state.revision,survey:{...definition,name:'合成问卷修订 '+i}})
+    assert.equal(saved.status,200,JSON.stringify(saved))
+    assert.equal(saved.data.surveyVersion,i)
+    assert.equal((await call('GET',url)).data.snapshot.version,i)
+    assert.equal((await call('PUT',url+'/draft-survey',{revision:state.revision,survey:definition})).status,409)
+    state=saved.data;definition=state.snapshot
+  }
+  const shared=(await call('POST',root+path,draft(definition,'合成共享原问卷活动'))).data
+  const newer=(await call('PUT',url+'/draft-survey',{revision:state.revision,survey:{...definition,name:'独立修订'}})).data
+  assert.notEqual(newer.surveyId,shared.surveyId)
+  assert.equal(newer.surveyVersion,1)
+  assert.equal((await call('GET',root+path+'/'+shared.id)).data.snapshot.name,'合成问卷修订 4')
+  assert.equal((await call('POST',url+'/publish',{...settings,name:'',revision:newer.revision,surveyId:newer.surveyId,surveyVersion:1})).data.field,'activity-name')
+})
+
+test('message template subject, deadline purpose, and audience preview',async()=>{
+  const template=await call('POST',root+'/message-templates',{name:'合成截止模板',purpose:'截止提醒',channel:'邮件',
+    body:'截止 {截止时间} {公共问卷链接}',subject:'{活动名称} 即将截止'})
+  assert.equal(template.status,200)
+  assert.equal(template.data.purpose,'截止提醒')
+  const copied=await call('POST',root+'/message-templates/'+template.data.id+'/copy')
+  assert.equal(copied.data.subject,template.data.subject)
+  const survey=(await call('POST',root+'/questionnaires',q)).data
+  const people=[person(50),{...person(51,''),group:'另一组'}]
+  const a=(await call('POST',root+path+'/publish',{...draft(survey),people})).data
+  const url=root+path+'/'+a.id+'/messages/preview'
+  const send={requestId:randomUUID(),channels:['短信','邮件'],scope:'ALL',bodies:{短信:'{公共问卷链接}',邮件:template.data.body},subject:template.data.subject,testOnly:false}
+  const all=await call('POST',url,send)
+  assert.equal(all.data.peopleCount,2)
+  assert.equal(all.data.subject,a.name+' 即将截止')
+  const selected=await call('POST',url,{...send,scope:'SELECTED',phones:[people[1].phone]})
+  assert.equal(selected.data.peopleCount,1)
+  assert.deepEqual(selected.data.channels.map(c=>[c.eligible,c.skipped]),[[1,0],[0,1]])
+  assert.equal((await call('POST',url,{...send,scope:'SELECTED',phones:[person(52).phone]})).status,422)
+})

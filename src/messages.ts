@@ -1,8 +1,16 @@
 import {emailPattern,phonePattern,type Activity,type Contact} from './model'
 export type Channel='短信'|'邮件'
-export interface Template { id:string; revision?:number; name:string; channel:Channel; purpose:'邀请'|'提醒'; body:string }
+export interface Template { id:string; revision?:number; name:string; channel:Channel; purpose:'邀请'|'提醒'|'截止提醒'; body:string; subject?:string; preset?:boolean }
 export interface RecipientDelivery { phone:string; address:string; state:string; reason?:string }
 export const channels:Channel[]=['短信','邮件']
+export const templatePresets:Template[]=channels.flatMap(channel=>([
+  {purpose:'邀请',name:'调查邀请',body:'您好，诚邀您参加「{活动名称}」。请于 {截止时间} 前填写：{公共问卷链接}'},
+  {purpose:'提醒',name:'调查提醒',body:'温馨提醒，「{活动名称}」正在进行，问卷链接：{公共问卷链接}'},
+  {purpose:'截止提醒',name:'截止提醒',body:'「{活动名称}」将于 {截止时间} 截止，问卷链接：{公共问卷链接}'},
+] as const).map(x=>({...x,id:'preset-'+channel+'-'+x.purpose,channel,name:x.name+'（'+channel+'）',preset:true,subject:channel==='邮件'?x.name+' · {活动名称}':''})))
+export function smsLength(text:string){
+  return {characters:text.length,segments:text.length<=70?Number(text.length>0):Math.ceil(text.length/67)}
+}
 export const variables=['活动名称','调查说明','截止时间','公共问卷链接']
 export function renderMessage(body:string,a:Activity,origin=location.origin){
   const values:Record<string,string>={'活动名称':a.name,'调查说明':a.description,'截止时间':a.end.replace('T',' '),'公共问卷链接':origin+'/s/'+(a.slug??a.id),'链接':origin+'/s/'+(a.slug??a.id)}

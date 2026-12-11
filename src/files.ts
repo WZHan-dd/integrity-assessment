@@ -25,7 +25,7 @@ export async function parse(file:File, existing:Contact[]) {
     ['姓名','名字','联系人','联系人姓名','名称','name'],
     ['手机号','手机号码','手机','联系电话','联系方式','电话','移动电话','mobile','phone','phonenumber'],
     ['邮箱','电子邮箱','电子邮件','邮件','邮箱地址','email','e-mail'],
-    ['分组','部门','单位','所属分组','group','organization']
+    ['分组','部门','单位','所属分组','名单分类','分类','标签','合作方','合作单位','group','organization']
   ]
   const columns=aliases.map(names=>{
     let match=0

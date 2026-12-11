@@ -42,30 +42,34 @@ public class ActivityMessages {
     }
 
     List<ObjectNode> templates(Identity user){
-        return db.sql("SELECT id,name,channel,purpose,body,revision FROM business_message_template WHERE tenant_id=:tenant ORDER BY name,id")
+        return db.sql("SELECT id,name,channel,purpose,body,revision,subject FROM business_message_template WHERE tenant_id=:tenant ORDER BY name,id")
                 .param("tenant",user.tenant()).query(this::template).list();
     }
     private ObjectNode template(java.sql.ResultSet rs,int i) throws java.sql.SQLException {
         return json.createObjectNode().put("id",rs.getString(1)).put("name",rs.getString(2))
-                .put("channel",channelLabel(rs.getString(3))).put("purpose",rs.getString(4).equals("REMIND")?"提醒":"邀请")
-                .put("body",rs.getString(5)).put("revision",rs.getInt(6));
+                .put("channel",channelLabel(rs.getString(3))).put("purpose",switch(rs.getString(4)){case "REMIND"->"提醒";case "DEADLINE"->"截止提醒";default->"邀请";})
+                .put("body",rs.getString(5)).put("revision",rs.getInt(6)).put("subject",rs.getString(7));
     }
     ObjectNode saveTemplate(Identity user,String id,JsonNode input){
         String name=clean(input.path("name").asString(),120,"name"),body=clean(input.path("body").asString(),4000,"body");
         String channel=input.path("channel").asString(),purpose=input.path("purpose").asString();
-        if(name.isEmpty()||body.isEmpty()||!CHANNELS.contains(channel)||!Set.of("邀请","提醒").contains(purpose))
+        if(name.isEmpty()||body.isEmpty()||!CHANNELS.contains(channel)||!Set.of("邀请","提醒","截止提醒").contains(purpose))
             throw invalid("template","请填写模板名称、渠道、用途及内容");
         checkVariables(body);
+        String subject=channel.equals("邮件")?clean(input.path("subject").asString(),250,"subject"):"";
+        checkVariables(subject);
+        checkSubject(subject);
         boolean create=id==null;
         if(create)id=uuid();
         var sql=db.sql(create?"""
-                INSERT INTO business_message_template (tenant_id,id,name,channel,purpose,body)
-                VALUES (:tenant,:id,:name,:channel,:purpose,:body)
+                INSERT INTO business_message_template (tenant_id,id,name,channel,purpose,body,subject)
+                VALUES (:tenant,:id,:name,:channel,:purpose,:body,:subject)
                 """:"""
-                UPDATE business_message_template SET name=:name,channel=:channel,purpose=:purpose,body=:body,revision=revision+1
+                UPDATE business_message_template SET name=:name,channel=:channel,purpose=:purpose,body=:body,subject=:subject,revision=revision+1
                 WHERE tenant_id=:tenant AND id=:id AND revision=:rev
                 """).param("tenant",user.tenant()).param("id",id).param("name",name).param("channel",CHANNEL_KEYS.get(channel))
-                .param("purpose",purpose.equals("提醒")?"REMIND":"INVITE").param("body",body);
+                .param("purpose",switch(purpose){case "提醒"->"REMIND";case "截止提醒"->"DEADLINE";default->"INVITE";})
+                .param("body",body).param("subject",subject);
         if(!create) sql.param("rev",input.path("revision").asInt(-1));
         if(sql.update()!=1)throw conflict("revision","模板不存在或已更新");
         return getTemplate(user,id);
@@ -81,7 +85,7 @@ public class ActivityMessages {
             throw conflict("revision","模板不存在或已更新");
     }
     private ObjectNode getTemplate(Identity user,String id){
-        return db.sql("SELECT id,name,channel,purpose,body,revision FROM business_message_template WHERE tenant_id=:tenant AND id=:id")
+        return db.sql("SELECT id,name,channel,purpose,body,revision,subject FROM business_message_template WHERE tenant_id=:tenant AND id=:id")
                 .param("tenant",user.tenant()).param("id",id).query(this::template).optional()
                 .orElseThrow(()->new ApiException(404,"消息模板不存在","id"));
     }
@@ -92,32 +96,45 @@ public class ActivityMessages {
         if(TOKEN.matcher(raw).results().anyMatch(m->!VARIABLES.contains(m.group(1))))throw invalid("body","包含未知模板变量");
     }
 
-    private String render(Row a,String content){
+    private String render(Row a,String content,boolean requireLink){
         checkVariables(content);
         Map<String,String> values=Map.of("活动名称",a.name(),"调查说明",a.config().path("description").asString(),
                 "截止时间",a.config().path("end").asString().replace('T',' '),"公共问卷链接",link(a.slug()),"链接",link(a.slug()));
         String rendered=TOKEN.matcher(content).replaceAll(m->java.util.regex.Matcher.quoteReplacement(values.get(m.group(1))));
         var links=LINK.matcher(rendered).results().map(m->m.group().replaceFirst("[.)]+$","")).toList();
-        if(links.isEmpty()||links.stream().anyMatch(url->!url.equals(link(a.slug()))))
+        if((requireLink&&links.isEmpty())||links.stream().anyMatch(url->!url.equals(link(a.slug()))))
             throw invalid("body","消息仅允许使用本活动公共问卷链接，链接不可携带追踪参数");
         return clean(rendered,10000,"body");
+    }
+
+    private static void checkSubject(String subject){
+        if(subject.contains("\r")||subject.contains("\n"))throw invalid("subject","邮件主题不得换行");
+    }
+
+    private String subject(Row activity,JsonNode input){
+        String raw=input.path("subject").asString();
+        String rendered=raw.isBlank()?activity.name().replaceAll("[\\r\\n]"," "):render(activity,raw,false);
+        checkSubject(rendered);
+        return clean(rendered,250,"subject");
     }
 
     ObjectNode preview(Identity user,String id,JsonNode input){
         requirePermission(user,"integrity:roster:read");
         var row=activities.find(user.tenant(),id,false);
         var plans=plan(user,row,input,false);
-        var result=json.createObjectNode().put("link",link(row.slug()));
+        var result=json.createObjectNode().put("link",link(row.slug()))
+                .put("peopleCount",plans.stream().flatMap(p->p.phones().stream()).distinct().count());
+        if(plans.stream().anyMatch(p->p.channel().equals("邮件")))result.put("subject",subject(row,input));
         var data=result.putArray("channels");
         for(var p:plans){
             var channel=channels.selected(CHANNEL_KEYS.get(p.channel()));
-            data.addObject().put("channel",p.channel()).put("content",p.content()).put("eligible",p.addresses().size())
+            data.addObject().put("channel",p.channel()).put("content",p.content()).put("eligible",p.addresses().stream().distinct().count())
                     .put("skipped",p.skipped()).put("transport",channel.map(MessageTransport::mode).orElse("OFF"));
         }
         return result;
     }
 
-    private record Plan(String channel,String content,List<String> addresses,int skipped){}
+    private record Plan(String channel,String content,List<String> addresses,List<String> phones,int skipped){}
 
     private List<Plan> plan(Identity user,Row a,JsonNode input,boolean test){
         var channels=input.path("channels");
@@ -140,7 +157,7 @@ public class ActivityMessages {
             if(!CHANNELS.contains(channel)||!used.add(channel)||
                     a.config().path("channels").valueStream().noneMatch(c->c.asString().equals(channel)))
                 throw invalid("channels","选择本活动已配置且不重复的发送渠道");
-            String content=render(a,clean(input.path("bodies").path(channel).asString(),4000,"body"));
+            String content=render(a,clean(input.path("bodies").path(channel).asString(),4000,"body"),true);
             boolean sms=channel.equals("短信");
             List<String> recipients;
             if(test){
@@ -148,7 +165,9 @@ public class ActivityMessages {
                 if(!address.matches(sms?PHONE:EMAIL))throw invalid("test","试发地址格式错误");
                 recipients=List.of(address);
             }else recipients=people.stream().map(p->sms?p.phone():p.email()).filter(value->value.matches(sms?PHONE:EMAIL)).toList();
-            result.add(new Plan(channel,content,recipients,test?0:people.size()-recipients.size()));
+            var validPhones=test?List.<String>of():people.stream()
+                    .filter(p->(sms?p.phone():p.email()).matches(sms?PHONE:EMAIL)).map(Person::phone).toList();
+            result.add(new Plan(channel,content,recipients,validPhones,test?0:people.size()-recipients.size()));
         }
         return result;
     }
@@ -165,9 +184,7 @@ public class ActivityMessages {
         boolean test=input.path("testOnly").asBoolean();
         var plans=plan(user,a,input,test);
         if(plans.stream().allMatch(p->p.addresses().isEmpty()))throw invalid("people","没有可发送的地址");
-        String subject=clean(input.path("subject").asString(),250,"subject");
-        if(subject.isBlank())subject=a.name().replaceAll("[\\r\\n]"," ");
-        if(subject.matches("(?s).*[\\r\\n].*"))throw invalid("subject","邮件主题不得换行");
+        String subject=plans.stream().anyMatch(p->p.channel().equals("邮件"))?subject(a,input):"";
         insertRequest(user,id,request,fingerprint,test?"TEST":"FORMAL");
         for(var p:plans){
             if(p.addresses().isEmpty())continue;

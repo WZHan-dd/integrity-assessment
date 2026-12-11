@@ -33,7 +33,7 @@ export function recognizeMaterial(text:string):RecognitionResult {
   if(lines.some(line=>/^(题型[\t｜]|(?:单选题|多选题|判断题|评分题|矩阵单选题|下拉选择题|单行文本|多行文本|说明文字|数字题)[\t｜])/.test(line))){
     const rows=parseText(text)
     const parsed=identify(rows)
-    if(rows.some(r=>types.includes(r.type as Question['type']))){
+    if(rows.length){
       result.questions=parsed.questions;result.rules=parsed.rules
       rows.forEach((row,i)=>{
         result.evidence.push({number:String(i+1),start:row.line,end:row.line,text:lines[row.line-1]})

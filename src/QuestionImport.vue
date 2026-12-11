@@ -5,12 +5,21 @@ import {choices,clone,types,uid,type Question,type Rule,type Survey} from './mod
 import {localRecognition,validateRecognition,type RecognitionResult} from './recognition'
 import {extractMaterial} from './extract-material'
 import {checkSurvey} from './check'
+const templateRoot=import.meta.env.BASE_URL+'templates/questionnaire'
 const props=defineProps<{initialRequest?:boolean}>()
 const emit=defineEmits<{close:[];apply:[Question[],Rule[],boolean,{title:string;description:string;text:string;label:string;note:string}]}>()
 const text=ref(''), error=ref(''), busy=ref(false), replace=ref(false), kind=ref<'material'|'request'>(props.initialRequest?'request':'material')
 const label=ref(props.initialRequest?'自然语言需求':'粘贴材料'), result=ref<RecognitionResult>(), selected=ref<number>(), acknowledged=ref(false)
 const rows=computed(()=>result.value?.questions??[])
 const issues=computed(()=>result.value?.issues??[])
+const affected=computed(()=>new Set([...issues.value.flatMap(i=>i.question===undefined?[]:[i.question]),...checks.value.filter(i=>i.level==='错误'&&i.question).map(i=>rows.value.findIndex(q=>q.id===i.question))]))
+async function fillExample(){
+  try{
+    const response=await fetch(templateRoot+'.txt')
+    if(!response.ok)throw Error('示例加载失败，请重试')
+    text.value=await response.text();label.value='纯文本示例';result.value=undefined;error.value=''
+  }catch(e){error.value=(e as Error).message}
+}
 const checks=computed(()=>result.value?checkSurvey({id:'recognition',version:0,name:result.value.title||'待命名问卷',description:result.value.description,questions:rows.value,rules:result.value.rules}):[])
 async function runRecognition(){
   if(!text.value.trim()){error.value='请先粘贴问卷材料或输入调查需求。';return}
@@ -35,10 +44,11 @@ function setOptions(q:Question, value:string){
 }
 function typeChange(q:Question,value:string){q.type=value as Question['type'];q.optionIds=choices(q).map(()=>uid());if(q.type==='说明文字')q.required=false}
 async function locate(index:number|undefined){
-  if(index===undefined)return
+  if(index===undefined||index<0)return
   selected.value=index
   await nextTick()
-  document.querySelector('[data-recognition-row="'+index+'"]')?.scrollIntoView({block:'nearest'})
+  document.querySelector('[data-recognition-row="'+index+'"]')?.scrollIntoView({block:'center'})
+  document.querySelector<HTMLElement>('[data-recognition-row="'+index+'"] input')?.focus({preventScroll:true})
 }
 async function apply(){
   const r=result.value
@@ -54,12 +64,18 @@ async function apply(){
     <el-radio-group v-model="kind" @change="result=undefined;error='';label=kind==='request'?'自然语言需求':'粘贴材料'"><el-radio-button value="material">问卷材料</el-radio-button><el-radio-button value="request">自然语言需求</el-radio-button></el-radio-group>
     <label v-if="kind==='material'" class="file-label">上传 Word、Excel 或 PDF <input type="file" accept=".docx,.xlsx,.pdf" aria-label="上传问卷材料" :disabled="busy" @change="upload"/></label>
   </div>
-  <p class="muted spaced">{{kind==='material'?'可直接使用常见编号、题型标记或字母选项。可提取文字的文件会自动进入识别。':'当前环境生成合成示例供编辑。本地原型未接入企业模型。'}}</p>
+  <div v-if="kind==='material'" class="inline spaced">
+    <a :href="templateRoot+'.docx'" download="问卷导入模板.docx">下载 Word 模板</a>
+    <a :href="templateRoot+'.xlsx'" download="问卷导入模板.xlsx">下载 Excel 模板</a>
+    <a :href="templateRoot+'.txt'" download="问卷粘贴示例.txt">下载纯文本示例</a>
+    <el-button link @click="fillExample">填入纯文本示例</el-button>
+  </div>
+  <p class="muted spaced">{{kind==='material'?'可直接使用常见编号、题型标记或字母选项。可提取文字的文件会自动进入识别。':'企业 AI 待接入。可在此使用合成示例测试编辑流程。'}}</p>
   <el-input v-model="text" class="spaced" type="textarea" :rows="result?3:6" :placeholder="kind==='material'?'粘贴问卷原文':'描述调查对象、目的和期望题型'" @input="result=undefined"/>
   <el-button class="spaced" type="primary" :loading="busy" @click="runRecognition">{{kind==='material'?'识别问卷':'生成合成示例'}}</el-button>
   <el-alert v-if="error" class="spaced" :title="error" type="error" :closable="false"/>
   <template v-if="result">
-    <div class="section-title spaced"><h3>{{result.mode}} · {{rows.length}} 道题 · {{result.rules.length}} 条已匹配逻辑</h3><span class="muted">{{issues.length}} 项待核对 · {{checks.filter(i=>i.level==='错误').length}} 项问卷检查错误</span></div>
+    <div class="section-title spaced"><h3>{{result.mode}} · {{rows.length-affected.size}} 道可导入 · {{affected.size}} 道需修正 · {{result.rules.length}} 条已匹配逻辑</h3><span class="muted">{{issues.length}} 项待核对 · {{checks.filter(i=>i.level==='错误').length}} 项问卷检查错误</span></div>
     <div class="two-columns"><label>问卷标题 <el-input v-model="result.title" aria-label="识别标题" placeholder="可在设计器中补充"/></label><label>调查说明 <el-input v-model="result.description" aria-label="识别说明"/></label></div>
     <details v-if="issues.length||checks.length" class="panel spaced" open>
       <summary>集中核对与修正建议</summary>

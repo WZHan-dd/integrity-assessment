@@ -11,7 +11,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @Service
-class QuestionnaireService {
+public class QuestionnaireService {
     private static final String CURRENT = """
             SELECT q.id, v.version_no, v.definition
               FROM questionnaire q JOIN questionnaire_version v
@@ -55,12 +55,12 @@ class QuestionnaireService {
     void validate(JsonNode input) { validator.validate(input); }
 
     @Transactional
-    ObjectNode create(String tenant, JsonNode input) {
+    public ObjectNode create(String tenant, JsonNode input) {
         return insert(tenant, validator.validate(input));
     }
 
     @Transactional
-    ObjectNode update(String tenant, UUID id, JsonNode input) {
+    public ObjectNode update(String tenant, UUID id, JsonNode input) {
         int expected = version(input.path("version"));
         ObjectNode clean = validator.validate(input);
         int next = expected + 1;
