@@ -4,8 +4,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 jar_path=backend/target/integrity-service-0.1.0-SNAPSHOT.jar
 contents=$(jar tf "$jar_path")
-if [[ "$contents" == *LocalDevelopmentIdentity.class* ]]; then
-  printf '默认制品含开发身份适配器\n' >&2
+if [[ "$contents" == *LocalDevelopmentIdentity.class* || "$contents" == *LocalMockMessageTransport.class* ]]; then
+  printf '默认制品含本地身份或消息适配器\n' >&2
   exit 1
 fi
 set -a
@@ -27,5 +27,5 @@ const response=await fetch('http://127.0.0.1:4183/admin-api/integrity/questionna
 })
 assert.equal(response.status,401)
 assert.equal((await response.json()).code,401)
-console.log('默认制品不含开发身份，即使传入本地 profile 和有效开发凭证，仍返回 401')
+console.log('默认制品不含开发身份和 Mock 消息适配器，即使传入本地 profile 和有效开发凭证，仍返回 401')
 JS

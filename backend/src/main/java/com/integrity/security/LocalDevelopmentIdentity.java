@@ -48,10 +48,13 @@ final class LocalDevelopmentIdentity implements IdentityAdapter {
         String token = header.substring(7);
         if (matches(writer, token)) {
             return Optional.of(new Identity("local-questionnaire-editor", "local", Set.of(
-                    "integrity:questionnaire:read", "integrity:questionnaire:write", "integrity:questionnaire:delete")));
+                    "integrity:questionnaire:read", "integrity:questionnaire:write", "integrity:questionnaire:delete",
+                    "integrity:activity:read", "integrity:activity:write", "integrity:roster:read",
+                    "integrity:roster:write", "integrity:roster:export", "integrity:template:read",
+                    "integrity:template:write", "integrity:message:read", "integrity:message:send")));
         }
         if (matches(reader, token)) {
-            return Optional.of(new Identity("local-questionnaire-reader", "local", Set.of("integrity:questionnaire:read")));
+            return Optional.of(new Identity("local-questionnaire-reader", "local", Set.of("integrity:questionnaire:read", "integrity:activity:read", "integrity:template:read")));
         }
         return Optional.empty();
     }

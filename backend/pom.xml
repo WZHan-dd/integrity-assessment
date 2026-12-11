@@ -14,7 +14,7 @@
     <java.version>17</java.version>
     <integrity.build.dir>${project.basedir}/target</integrity.build.dir>
     <integrity.jar.name>integrity-service-${project.version}</integrity.jar.name>
-    <dev.adapter.exclude>**/LocalDevelopmentIdentity.java</dev.adapter.exclude>
+    <dev.adapter.exclude>**/Local*.java</dev.adapter.exclude>
   </properties>
   <dependencies>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-webmvc</artifactId></dependency>

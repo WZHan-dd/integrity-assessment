@@ -1,0 +1,377 @@
+package com.integrity.activity;
+
+import com.integrity.questionnaire.QuestionnaireValidation;
+import com.integrity.security.IdentityAdapter.Identity;
+import com.integrity.web.ApiException;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+@Service
+public class ActivityService {
+    static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+    static final Set<String> CHANNELS = Set.of("短信", "邮件");
+    static final String PHONE = "1[3-9][0-9]{9}";
+    static final String EMAIL = "[^\\s@]+@[^\\s@]+\\.[^\\s@]+";
+    private final JdbcClient db;
+    private final ObjectMapper json;
+    private final QuestionnaireValidation validator;
+
+    ActivityService(JdbcClient db, ObjectMapper json, QuestionnaireValidation validator) {
+        this.db = db;
+        this.json = json;
+        this.validator = validator;
+    }
+
+    record Row(String id, String slug, String name, String state, int revision, String surveyId,
+               Integer surveyVersion, int publication, JsonNode config) {}
+    public record Person(String name, String phone, String email, String group) {}
+    record RowResult(int line, Person person, String error) {}
+    record RosterImportRow(int line, Person person) {}
+    record RosterImport(boolean replace, Integer revision, List<RosterImportRow> rows) {}
+
+    List<ObjectNode> list(Identity user, String search, String filter) {
+        String query = clean(search, 200, "search");
+        if (!Set.of("", "草稿", "未开始", "进行中", "已结束", "已归档").contains(filter)) throw invalid("filter", "活动状态无效");
+        return db.sql("""
+                SELECT id,slug,name,state,revision,survey_id,survey_version,publication_no,configuration
+                FROM assessment_activity WHERE tenant_id=:tenant AND state <> 'DELETED'
+                AND LOCATE(:search,name)>0 ORDER BY created_at DESC,id DESC
+                """).param("tenant",user.tenant()).param("search",query).query(this::row).list().stream()
+                .filter(r -> filter.isEmpty() || state(r).equals(filter))
+                .map(r -> view(user,r,false)).toList();
+    }
+
+    ObjectNode get(Identity user,String id) { return view(user,find(user.tenant(),id,false),true); }
+
+    Row find(String tenant,String id,boolean lock) {
+        return db.sql("""
+                SELECT id,slug,name,state,revision,survey_id,survey_version,publication_no,configuration
+                FROM assessment_activity WHERE tenant_id=:tenant AND id=:id AND state <> 'DELETED'
+                """+(lock?" FOR UPDATE":"")).param("tenant",tenant).param("id",id).query(this::row)
+                .optional().orElseThrow(() -> new ApiException(404,"活动不存在","id"));
+    }
+
+    private Row row(java.sql.ResultSet rs, int n) throws java.sql.SQLException {
+        return new Row(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getInt(5),
+                rs.getString(6),rs.getObject(7,Integer.class),rs.getInt(8),json.readTree(rs.getString(9)));
+    }
+
+    @Transactional(readOnly = true)
+    public ObjectNode publicInfo(String slug) {
+        Row r=db.sql("""
+                SELECT id,slug,name,state,revision,survey_id,survey_version,publication_no,configuration
+                FROM assessment_activity WHERE slug=:slug AND state IN ('PUBLISHED','ENDED','ARCHIVED')
+                """).param("slug",slug).query(this::row).optional()
+                .orElseThrow(() -> new ApiException(404,"活动未公开或链接无效","slug"));
+        return json.createObjectNode().put("name",r.name()).put("status",state(r))
+                .put("start",r.config().path("start").asString()).put("end",r.config().path("end").asString())
+                .put("submissionsEnabled",false);
+    }
+
+    @Transactional
+    ObjectNode save(Identity user,String id,JsonNode input,boolean publish) {
+        Row old=id==null?null:find(user.tenant(),id,true);
+        if(old!=null) {
+            draft(old);
+            if(input.path("revision").asInt(-1)!=old.revision()) throw conflict("revision","活动已更新，请重新打开再编辑");
+        }
+        String name=clean(input.path("name").asString(),200,"activity-name");
+        if(name.isEmpty())throw invalid("activity-name","请输入活动名称");
+        String surveyId=input.path("surveyId").asString();
+        Integer version=input.path("surveyVersion").isIntegralNumber()?input.path("surveyVersion").asInt():null;
+        ObjectNode snapshot=null;
+        if(!surveyId.isEmpty()) {
+            if(version==null||version<1)throw invalid("activity-survey","请选择明确的问卷版本");
+            boolean unchanged=old!=null&&Objects.equals(old.surveyId(),surveyId)&&Objects.equals(old.surveyVersion(),version);
+            snapshot=questionnaire(user.tenant(),surveyId,version,!unchanged);
+        } else version=null;
+        ObjectNode config=config(input);
+        String activityId=id==null?uuid():id;
+        List<Person> people;
+        if(input.has("people")) {
+            requirePermission(user,"integrity:roster:write");
+            people=cleanRoster(input.path("people"));
+        } else people=old==null?List.of():people(user.tenant(),id);
+        if(publish)publishCheck(snapshot,config,people.size());
+        if(old==null){
+            db.sql("""
+                    INSERT INTO assessment_activity (tenant_id,id,slug,name,survey_id,survey_version,configuration)
+                    VALUES (:tenant,:id,:slug,:name,:survey,:version,:configuration)
+                    """).param("tenant",user.tenant()).param("id",activityId).param("slug",uuid())
+                    .param("name",name).param("survey",surveyId.isEmpty()?null:surveyId).param("version",version)
+                    .param("configuration",config.toString()).update();
+        }else{
+            db.sql("""
+                    UPDATE assessment_activity SET name=:name,survey_id=:survey,survey_version=:version,
+                    configuration=:configuration,revision=revision+1 WHERE tenant_id=:tenant AND id=:id
+                    """).param("tenant",user.tenant()).param("id",id).param("name",name)
+                    .param("survey",surveyId.isEmpty()?null:surveyId).param("version",version)
+                    .param("configuration",config.toString()).update();
+        }
+        if(input.has("people")) {
+            replaceRoster(user.tenant(),activityId,people);
+            audit(user,activityId,"ROSTER_REPLACE","当前名单 "+people.size()+" 人");
+        }
+        if(publish) {
+            int publication=old==null?1:old.publication()+1;
+            db.sql("""
+                    INSERT INTO activity_publication VALUES
+                    (:tenant,:id,:number,:snapshot,:roster,DEFAULT)
+                    """).param("tenant",user.tenant()).param("id",activityId).param("number",publication)
+                    .param("snapshot",Objects.requireNonNull(snapshot).toString()).param("roster",json.writeValueAsString(people)).update();
+            db.sql("UPDATE assessment_activity SET state='PUBLISHED',publication_no=:number WHERE tenant_id=:tenant AND id=:id")
+                    .param("tenant",user.tenant()).param("id",activityId).param("number",publication).update();
+        }
+        audit(user,activityId,publish?"PUBLISH":old==null?"CREATE":"UPDATE",publish?"冻结问卷版本与初始名单":"保存活动草稿");
+        return get(user,activityId);
+    }
+
+    void check(Identity user,JsonNode input) {
+        String id=input.path("surveyId").asString();
+        if(id.isBlank()||!input.path("surveyVersion").canConvertToInt())throw invalid("activity-survey","请选择问卷版本");
+        if(clean(input.path("name").asString(),200,"activity-name").isBlank())throw invalid("activity-name","请输入活动名称");
+        publishCheck(questionnaire(user.tenant(),id,input.path("surveyVersion").asInt(),false),
+                config(input),cleanRoster(input.path("people")).size());
+    }
+
+    private ObjectNode config(JsonNode input){
+        var config=json.createObjectNode().put("description",clean(input.path("description").asString(),8000,"activity-description"))
+                .put("start",clean(input.path("start").asString(),40,"activity-settings"))
+                .put("end",clean(input.path("end").asString(),40,"activity-settings"))
+                .put("otpMinutes",input.path("otpMinutes").asInt(5));
+        JsonNode channels=input.path("channels");
+        if(!channels.isArray()||channels.size()>2)throw invalid("activity-settings","选择有效邀请渠道");
+        Set<String> used=new HashSet<>();
+        for(var channel:channels)if(!CHANNELS.contains(channel.asString())||!used.add(channel.asString()))
+            throw invalid("activity-settings","选择有效且不重复的邀请渠道");
+        config.set("channels",channels);
+        return config;
+    }
+
+    private void publishCheck(ObjectNode survey,JsonNode config,int count){
+        if(survey==null)throw invalid("activity-survey","发布前请选择问卷版本");
+        validator.validateForPublication(survey);
+        LocalDateTime start=date(config,"start"),end=date(config,"end");
+        if(start==null||end==null||!start.isBefore(end)||!now().isBefore(end))throw invalid("activity-settings","开始须早于截止，截止须晚于当前时间");
+        if(config.path("channels").isEmpty()||config.path("otpMinutes").asInt()<1||config.path("otpMinutes").asInt()>15)
+            throw invalid("activity-settings","请检查渠道及验证码有效期配置");
+        if(count==0)throw invalid("activity-people","请导入至少一个有效调查对象");
+    }
+
+    @Transactional
+    ObjectNode command(Identity user,String id,String action){
+        Row row=find(user.tenant(),id,true);
+        Map<String,Boolean> allowed=allowed(user,row);
+        if(action.equals("copy")){
+            ObjectNode data=((ObjectNode)row.config()).deepCopy();
+            data.put("name",row.name().substring(0,Math.min(row.name().length(),190))+"（副本）");
+            data.put("start",now().truncatedTo(ChronoUnit.MINUTES).toString());
+            data.put("end",now().plusDays(7).truncatedTo(ChronoUnit.MINUTES).toString());
+            String copy=uuid();
+            db.sql("""
+                    INSERT INTO assessment_activity (tenant_id,id,slug,name,survey_id,survey_version,configuration)
+                    VALUES (:tenant,:id,:slug,:name,:survey,:version,:configuration)
+                    """).param("tenant",user.tenant()).param("id",copy).param("slug",uuid())
+                    .param("name",data.remove("name").asString()).param("survey",row.surveyId()).param("version",row.surveyVersion())
+                    .param("configuration",data.toString()).update();
+            audit(user,copy,"COPY","复制历史问卷版本和活动配置");
+            return get(user,copy);
+        }
+        String next=switch(action){case "remove"->"DELETED";case "retract"->"DRAFT";case "end","restore"->"ENDED";case "archive"->"ARCHIVED";
+            default->throw invalid("action","未知活动操作");};
+        if(!allowed.getOrDefault(action,false))throw conflict("state","当前状态不允许此操作");
+        db.sql("UPDATE assessment_activity SET state=:state,revision=revision+1 WHERE tenant_id=:tenant AND id=:id")
+                .param("state",next).param("tenant",user.tenant()).param("id",id).update();
+        audit(user,id,action.toUpperCase(Locale.ROOT),"活动状态 "+row.state()+" → "+next);
+        return next.equals("DELETED")?null:get(user,id);
+    }
+
+    List<Person> people(String tenant,String id){
+        return db.sql("SELECT name,phone,email,group_name FROM activity_recipient WHERE tenant_id=:tenant AND activity_id=:id ORDER BY phone")
+                .param("tenant",tenant).param("id",id).query((rs,i)->new Person(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4))).list();
+    }
+
+    List<Person> export(Identity user,String id){
+        find(user.tenant(),id,false);
+        return people(user.tenant(),id);
+    }
+
+    @Transactional
+    List<Person> replace(Identity user,String id,int revision, JsonNode input){
+        Row row=find(user.tenant(),id,true);
+        draft(row);
+        if(row.revision()!=revision)throw conflict("revision","名单已变更，请刷新后重试");
+        List<Person> people=cleanRoster(input);
+        replaceRoster(user.tenant(),id,people);
+        revise(user,id);
+        audit(user,id,"ROSTER_REPLACE","当前名单 "+people.size()+" 人");
+        return people;
+    }
+
+    List<RowResult> preview(Identity user,String id,RosterImport data){
+        if(id!=null)draft(find(user.tenant(),id,false));
+        return validateRows(data,id==null||data.replace()?List.of():people(user.tenant(),id));
+    }
+
+    @Transactional
+    ObjectNode importRoster(Identity user,String id,RosterImport data){
+        Row current=find(user.tenant(),id,true);
+        draft(current);
+        if(data.replace()&&!Objects.equals(data.revision(),current.revision()))throw conflict("revision","名单已变更，请刷新后再覆盖");
+        List<Person> existing=data.replace()?List.of():people(user.tenant(),id);
+        List<RowResult> rows=validateRows(data,existing);
+        List<Person> accepted=rows.stream().filter(r->r.error().isEmpty()).map(RowResult::person).toList();
+        if(accepted.isEmpty())throw invalid("activity-people","没有有效名单可导入");
+        if(existing.size()+accepted.size()>5000)throw invalid("activity-people","活动名单最多 5000 人");
+        if(data.replace())replaceRoster(user.tenant(),id,accepted);else insertRoster(user.tenant(),id,accepted);
+        revise(user,id);
+        audit(user,id,data.replace()?"IMPORT_REPLACE":"IMPORT_APPEND","导入 "+accepted.size()+" 人，错误 "+(rows.size()-accepted.size())+" 行");
+        return get(user,id).set("importRows",json.valueToTree(rows));
+    }
+
+    private static List<RowResult> validateRows(RosterImport data,List<Person> existing){
+        if(data==null||data.rows()==null||data.rows().size()>5000)throw invalid("activity-people","每次最多导入 5000 行");
+        Set<String> seen=new HashSet<>();
+        existing.forEach(p->seen.add(p.phone()));
+        return data.rows().stream().map(row->{
+            if(row==null||row.person()==null) return new RowResult(0,new Person("","","",""),"空行");
+            Person candidate=normalize(row.person());
+            String error=personError(candidate);
+            if(error.isEmpty()&&!seen.add(candidate.phone()))error="手机号重复";
+            return new RowResult(row.line(),candidate,error);
+        }).toList();
+    }
+
+    private List<Person> cleanRoster(JsonNode input){
+        if(!input.isArray()||input.size()>5000)throw invalid("activity-people","名单格式无效或超过 5000 人");
+        List<Person> result=new ArrayList<>();
+        Set<String> seen=new HashSet<>();
+        for(var node:input){
+            Person p=normalize(new Person(node.path("name").asString(),node.path("phone").asString(),node.path("email").asString(),node.path("group").asString()));
+            String error=personError(p);
+            if(!error.isEmpty()||!seen.add(p.phone()))throw invalid("activity-people","名单第 "+(result.size()+1)+" 行："+(error.isEmpty()?"手机号重复":error));
+            result.add(p);
+        }
+        return result;
+    }
+
+    private static Person normalize(Person p){return new Person(strip(p.name()),strip(p.phone()),strip(p.email()),strip(p.group()));}
+    private static String personError(Person p){
+        if(p.name().isBlank()||p.name().length()>120)return "姓名缺失或过长";
+        if(!p.phone().matches(PHONE))return "手机号格式错误";
+        if(p.email().length()>254||(!p.email().isEmpty()&&!p.email().matches(EMAIL)))return "邮箱格式错误";
+        return p.group().length()>120?"分组过长":"";
+    }
+
+    private void replaceRoster(String tenant,String id,List<Person> people){
+        db.sql("DELETE FROM activity_recipient WHERE tenant_id=:tenant AND activity_id=:id").param("tenant",tenant).param("id",id).update();
+        insertRoster(tenant,id,people);
+    }
+
+    private void insertRoster(String tenant,String id,List<Person> people){
+        for(Person p:people)db.sql("INSERT INTO activity_recipient (tenant_id,activity_id,phone,name,email,group_name) VALUES (:tenant,:id,:phone,:name,:email,:group)")
+                .param("tenant",tenant).param("id",id).param("phone",p.phone()).param("name",p.name()).param("email",p.email()).param("group",p.group()).update();
+    }
+
+    private void revise(Identity user,String id){
+        db.sql("UPDATE assessment_activity SET revision=revision+1 WHERE tenant_id=:tenant AND id=:id")
+                .param("tenant",user.tenant()).param("id",id).update();
+    }
+
+    void audit(Identity user,String id,String action,String summary){
+        db.sql("INSERT INTO activity_operation (tenant_id,activity_id,actor,action,summary) VALUES (:tenant,:id,:actor,:action,:summary)")
+                .param("tenant",user.tenant()).param("id",id).param("actor",user.subject()).param("action",action).param("summary",summary).update();
+    }
+
+    List<ObjectNode> operations(Identity user,String id){
+        find(user.tenant(),id,false);
+        return db.sql("""
+                SELECT actor,action,summary,occurred_at FROM activity_operation
+                WHERE tenant_id=:tenant AND activity_id=:id ORDER BY operation_id DESC LIMIT 100
+                """).param("tenant",user.tenant()).param("id",id).query((rs,i)->json.createObjectNode()
+                .put("actor",rs.getString(1)).put("action",rs.getString(2)).put("summary",rs.getString(3))
+                .put("time",rs.getTimestamp(4).toInstant().toString())).list();
+    }
+
+    private ObjectNode view(Identity user,Row row,boolean detail){
+        ObjectNode out=((ObjectNode)row.config()).deepCopy();
+        out.put("id",row.id()).put("slug",row.slug()).put("name",row.name()).put("revision",row.revision())
+                .put("surveyId",Objects.toString(row.surveyId(),"")).put("surveyVersion",row.surveyVersion())
+                .put("status",state(row)).put("published",!row.state().equals("DRAFT"))
+                .put("archived",row.state().equals("ARCHIVED")).put("ended",state(row).equals("已结束"));
+        out.set("allowed",json.valueToTree(allowed(user,row)));
+        Integer count=db.sql("SELECT COUNT(*) FROM activity_recipient WHERE tenant_id=:tenant AND activity_id=:id")
+                .param("tenant",user.tenant()).param("id",row.id()).query(Integer.class).single();
+        out.put("peopleCount",count).put("hasFormalBatch",row.publication()>0&&formalBatch(user.tenant(),row.id()));
+        out.set("people",json.valueToTree(detail&&user.permissions().contains("integrity:roster:read")?people(user.tenant(),row.id()):List.of()));
+        if(detail){
+            ObjectNode snapshot=null;
+            if(row.publication()>0&&!row.state().equals("DRAFT")){
+                snapshot=db.sql("SELECT questionnaire_snapshot FROM activity_publication WHERE tenant_id=:tenant AND activity_id=:id AND publication_no=:n")
+                        .param("tenant",user.tenant()).param("id",row.id()).param("n",row.publication())
+                        .query((rs,i)->(ObjectNode)json.readTree(rs.getString(1))).single();
+            }else if(row.surveyId()!=null)snapshot=questionnaire(user.tenant(),row.surveyId(),row.surveyVersion(),false);
+            if(snapshot!=null)out.set("snapshot",snapshot);
+            String problem="";
+            if(row.state().equals("DRAFT"))try{publishCheck(snapshot,row.config(),count);}catch(ApiException e){problem=e.getMessage();}
+            out.put("publishProblem",problem).put("publication",row.publication());
+        }
+        return out;
+    }
+
+    private ObjectNode questionnaire(String tenant,String id,int version,boolean requireActive){
+        return db.sql("""
+                SELECT v.definition FROM questionnaire_version v JOIN questionnaire q
+                ON q.tenant_id=v.tenant_id AND q.id=v.questionnaire_id
+                WHERE v.tenant_id=:tenant AND v.questionnaire_id=:id AND v.version_no=:version
+                """+(requireActive?" AND q.deleted_at IS NULL":""))
+                .param("tenant",tenant).param("id",id).param("version",version)
+                .query((rs,i)->(ObjectNode)json.readTree(rs.getString(1))).optional().map(s->s.put("id",id).put("version",version))
+                .orElseThrow(()->invalid("activity-survey","指定的问卷版本不存在或已删除"));
+    }
+
+    private boolean formalBatch(String tenant,String id){
+        return db.sql("SELECT EXISTS(SELECT 1 FROM activity_message_request WHERE tenant_id=:tenant AND activity_id=:id AND kind='FORMAL')")
+                .param("tenant",tenant).param("id",id).query(Boolean.class).single();
+    }
+
+    private Map<String,Boolean> allowed(Identity user,Row row){
+        boolean write=user.permissions().contains("integrity:activity:write"), draft=row.state().equals("DRAFT");
+        boolean live=canSend(row), ended=state(row).equals("已结束");
+        return Map.of("draft",write&&draft,"remove",write&&draft,"retract",write&&live&&!formalBatch(user.tenant(),row.id()),
+                "end",write&&live,"archive",write&&ended,"restore",write&&row.state().equals("ARCHIVED"),
+                "send",live&&user.permissions().contains("integrity:message:send"),"copy",write,
+                "rosterEdit",draft&&user.permissions().contains("integrity:roster:write"),"export",user.permissions().contains("integrity:roster:export"));
+    }
+
+    static boolean canSend(Row row){return row.state().equals("PUBLISHED")&&!state(row).equals("已结束");}
+    private static void draft(Row row){if(!row.state().equals("DRAFT"))throw conflict("state","发布后的名单和活动配置已锁定");}
+    static String state(Row row){
+        return switch(row.state()){
+            case "DRAFT"->"草稿";case "ARCHIVED"->"已归档";case "ENDED"->"已结束";
+            case "PUBLISHED"->{var current=now();var end=date(row.config(),"end");var start=date(row.config(),"start");
+                yield end==null||!current.isBefore(end)?"已结束":start!=null&&current.isBefore(start)?"未开始":"进行中";}
+            default->"已删除";
+        };
+    }
+    private static LocalDateTime date(JsonNode data,String key){
+        try{return LocalDateTime.parse(data.path(key).asString());}catch(java.time.format.DateTimeParseException e){return null;}
+    }
+    private static LocalDateTime now(){return LocalDateTime.now(ZONE);}
+    static String uuid(){return UUID.randomUUID().toString();}
+    static String strip(String value){return Objects.toString(value,"").strip();}
+    static String clean(String value,int max,String field){
+        value=strip(value);if(value.length()>max)throw invalid(field,"字段最多 "+max+" 字");return value;
+    }
+    static void requirePermission(Identity user,String permission){if(!user.permissions().contains(permission))throw new ApiException(403,"没有此操作的权限","");}
+    static ApiException invalid(String field,String msg){return new ApiException(422,msg,field);}
+    static ApiException conflict(String field,String msg){return new ApiException(409,msg,field);}
+}

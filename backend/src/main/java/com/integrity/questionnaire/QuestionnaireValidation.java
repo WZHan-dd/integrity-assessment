@@ -14,7 +14,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @Component
-class QuestionnaireValidation {
+public class QuestionnaireValidation {
     private static final Set<String> TYPES = Set.of("单选题", "多选题", "判断题", "评分题", "矩阵单选题", "下拉选择题",
             "单行文本", "多行文本", "说明文字", "数字题");
     private static final Set<String> OPTIONS = Set.of("单选题", "多选题", "矩阵单选题", "下拉选择题");
@@ -25,7 +25,7 @@ class QuestionnaireValidation {
         this.json = json;
     }
 
-    ObjectNode validate(JsonNode input) {
+    public ObjectNode validate(JsonNode input) {
         require(input != null && input.isObject(), "name", "问卷内容须为对象");
         ObjectNode result = json.createObjectNode();
         result.put("name", text(input.path("name"), "name", 200, false).strip());
@@ -62,6 +62,83 @@ class QuestionnaireValidation {
             if (source.has("note")) material.put("note", text(source.path("note"), "sourceMaterial.note", 50000, true));
         }
         return result;
+    }
+
+    public void validateForPublication(JsonNode definition) {
+        ObjectNode clean = validate(definition);
+        JsonNode items = clean.path("questions"), ruleNodes = clean.path("rules");
+        Map<String, Question> index = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < items.size(); i++) {
+            Question q = question(items.get(i), i);
+            index.put(q.id(), q);
+        }
+        require(index.values().stream().anyMatch(q -> !q.type().equals("说明文字")),
+                "activity-survey", "至少需要一道可作答题");
+        Map<String, List<Rule>> displays = new HashMap<>(), actions = new HashMap<>();
+        Set<String> sources = new HashSet<>();
+        for (int i = 0; i < ruleNodes.size(); i++) {
+            Rule r = rule(ruleNodes.get(i), i, index);
+            boolean display = r.action().equals("显示");
+            (display ? displays : actions).computeIfAbsent(display ? r.target() : r.anchor(), k -> new ArrayList<>()).add(r);
+            r.alternatives().forEach(set -> set.forEach(c -> sources.add(c.question())));
+        }
+        List<Map<String, Set<String>>> scenarios = new ArrayList<>();
+        scenarios.add(Map.of());
+        for (String source : sources) {
+            List<Set<String>> choices = domain(index.get(source));
+            if (choices.isEmpty() || (long) scenarios.size() * choices.size() > 4096) return;
+            List<Map<String, Set<String>>> next = new ArrayList<>();
+            for (var row : scenarios) for (var option : choices) {
+                Map<String, Set<String>> answers = new HashMap<>(row);
+                answers.put(source, option);
+                next.add(answers);
+            }
+            scenarios = next;
+        }
+        List<Question> questions = new ArrayList<>(index.values());
+        Set<String> reached = new HashSet<>();
+        for (var answers : scenarios) {
+            Map<String, Set<String>> effective = new HashMap<>();
+            for (int i = 0; i < questions.size(); i++) {
+                Question q = questions.get(i);
+                if (displays.getOrDefault(q.id(), List.of()).stream().anyMatch(r -> !matches(r, effective))) continue;
+                reached.add(q.id());
+                if (answers.containsKey(q.id())) effective.put(q.id(), answers.get(q.id()));
+                List<Rule> applicable = actions.getOrDefault(q.id(), List.of()).stream().filter(r -> matches(r, effective)).toList();
+                if (applicable.stream().anyMatch(r -> r.action().equals("结束"))) break;
+                var skip = applicable.stream().filter(r -> r.action().equals("跳转")).findFirst();
+                if (skip.isPresent()) i = index.get(skip.get().target()).position() - 1;
+            }
+        }
+        for (Question q : questions)
+            require(reached.contains(q.id()), "questions." + q.position() + ".logic",
+                    "第 " + (q.position() + 1) + " 题在所有路径中均不可达");
+    }
+
+    private static boolean matches(Rule rule, Map<String, Set<String>> answers) {
+        return rule.alternatives().stream().anyMatch(group -> group.stream().allMatch(c -> {
+            Set<String> values = answers.get(c.question());
+            return values != null && !values.isEmpty() && values.contains(c.option()) == c.chosen();
+        }));
+    }
+
+    private static List<Set<String>> domain(Question q) {
+        List<Set<String>> choices = new ArrayList<>();
+        if (!q.required()) choices.add(Set.of());
+        if (!q.type().equals("多选题")) {
+            q.options().forEach(option -> choices.add(Set.of(option)));
+            return choices;
+        }
+        List<String> options = new ArrayList<>(q.options());
+        if (options.size() > 8) return List.of();
+        for (int mask = 1; mask < (1 << options.size()); mask++) {
+            int size = Integer.bitCount(mask);
+            if (size > q.limit()) continue;
+            Set<String> selected = new HashSet<>();
+            for (int bit = 0; bit < options.size(); bit++) if ((mask & (1 << bit)) != 0) selected.add(options.get(bit));
+            if (size == 1 || selected.stream().noneMatch(q.exclusive()::contains)) choices.add(selected);
+        }
+        return choices;
     }
 
     private Question question(JsonNode node, int i) {
@@ -101,7 +178,7 @@ class QuestionnaireValidation {
                 require(optionIds.containsAll(exclusive), at + "exclusiveOptions", "互斥选项不存在");
             }
         }
-        return new Question(id, type, i, Set.copyOf(optionIds), limit, exclusive);
+        return new Question(id, type, i, node.path("required").asBoolean(), Set.copyOf(optionIds), limit, exclusive);
     }
 
     private Rule rule(JsonNode node, int i, Map<String, Question> index) {
@@ -203,7 +280,7 @@ class QuestionnaireValidation {
         if (!condition) throw new ApiException(422, message, field);
     }
 
-    private record Question(String id, String type, int position, Set<String> options, int limit, Set<String> exclusive) {}
+    private record Question(String id, String type, int position, boolean required, Set<String> options, int limit, Set<String> exclusive) {}
     private record Condition(String question, String option, boolean chosen) {}
     private record Rule(String id, String action, String anchor, String target, String field, List<List<Condition>> alternatives) {}
 }

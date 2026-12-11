@@ -2,7 +2,8 @@
 import {computed,ref} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {emailPattern,phonePattern,uid,type Activity,type Delivery} from './model'
-import {channels,renderMessage,localInvitationTransport,type Channel,type Template} from './messages'
+import {activityApi,type SendRequest,type SendPreview} from './activity-api'
+import {channels,renderMessage,type Channel,type Template} from './messages'
 const props=defineProps<{activity:Activity;templates:Template[]}>()
 const emit=defineEmits<{close:[];deliver:[Delivery[]]}>()
 const selected=ref<Channel[]>(props.activity.channels.filter(c=>channels.includes(c as Channel)) as Channel[])
@@ -21,24 +22,40 @@ const reachable=computed(()=>people.value.filter(p=>selected.value.some(c=>c==='
 const people=computed(()=>scope.value==='全部'?props.activity.people:props.activity.people.filter(p=>recipients.value.includes(p.phone)))
 const filtered=computed(()=>props.activity.people.filter(p=>(p.name+p.phone+p.email).includes(query.value)))
 function selectTemplate(c:Channel,e:Event){const id=(e.target as HTMLSelectElement).value;templateIds.value[c]=id;bodies.value[c]=props.templates.find(t=>t.id===id)?.body??defaults[c]}
+const pending=ref(false), serverPreview=ref<SendPreview>()
+let retryRequest:SendRequest|undefined
+const makeRequest=(testOnly:boolean):SendRequest=>({
+  requestId:uid(),channels:[...selected.value],scope:scope.value==='全部'?'ALL':'SELECTED',
+  phones:[...recipients.value],bodies:{...bodies.value},test:{...test.value},testOnly
+})
+async function previewOnServer(){
+  if(pending.value)return
+  pending.value=true
+  try{serverPreview.value=await activityApi.previewSend(props.activity.id,makeRequest(false))}
+  catch(e){serverPreview.value=undefined;ElMessage.error((e as Error).message)}
+  finally{pending.value=false}
+}
 async function send(testOnly:boolean){
+  if(pending.value)return
   if(!selected.value.length||selected.value.some(c=>!bodies.value[c].trim())){ElMessage.warning('请选择渠道并填写消息内容');return}
-  const publicLink=location.origin+'/s/'+props.activity.id
-  if(selected.value.some(c=>{const text=renderMessage(bodies.value[c],props.activity);return !text.includes(publicLink)||/\{[^{}]+\}/.test(text)})){
-    ElMessage.warning('请保留活动公共问卷链接，并检查未识别的变量');return
-  }
-  if(testOnly&&selected.value.some(c=>!(c==='短信'?phonePattern:emailPattern).test(test.value[c]))){ElMessage.warning('请为所选渠道填写有效的测试接收地址');return}
-  if(!testOnly){
-    if(!total.value){ElMessage.warning('所选渠道没有有效接收地址');return}
-    try{await ElMessageBox.confirm('预计向 '+reachable.value+' 位联系人发送 '+total.value+' 条消息。发送人群以本次选择为准。','确认正式群发（模拟）',{confirmButtonText:'确认模拟群发',cancelButtonText:'返回检查'})}catch{return}
-  }
-  const batch=uid()
-  const deliveries:Delivery[]=await Promise.all(selected.value.map(async channel=>{
-    const records=testOnly?await localInvitationTransport.test(test.value[channel],channel):await localInvitationTransport.send(people.value,channel)
-    return {id:uid(),batch,activityId:props.activity.id,channel,kind:testOnly?'模板试发':'正式邀请（模拟）',total:records.length,failed:records.filter(r=>r.state!=='已发送').length,retryable:records.filter(r=>r.state==='可重试').length,time:new Date().toLocaleString(),records,content:renderMessage(bodies.value[channel],props.activity)}
-  }))
-  emit('deliver',deliveries)
-  if(!testOnly)emit('close')
+  pending.value=true
+  try{
+    const fresh=makeRequest(testOnly)
+    const fingerprint=(p:SendRequest)=>JSON.stringify({...p,requestId:''})
+    const request=retryRequest&&fingerprint(retryRequest)===fingerprint(fresh)?retryRequest:fresh
+    if(!testOnly){
+      serverPreview.value=await activityApi.previewSend(props.activity.id,request)
+      const count=serverPreview.value.channels.reduce((sum,c)=>sum+c.eligible,0)
+      if(!count){ElMessage.warning('所选渠道没有有效接收地址');return}
+      try{await ElMessageBox.confirm('预计提交 '+count+' 条消息至本地模拟通道。','确认正式群发（模拟）',{confirmButtonText:'确认模拟群发',cancelButtonText:'返回检查'})}catch{return}
+    }
+    retryRequest=request
+    const deliveries=await activityApi.send(props.activity.id,request)
+    retryRequest=undefined
+    emit('deliver',deliveries)
+    if(!testOnly)emit('close')
+  }catch(e){ElMessage.error((e as Error).message)}
+  finally{pending.value=false}
 }
 </script>
 <template>
@@ -56,6 +73,6 @@ async function send(testOnly:boolean){
       <el-form-item :label="c+'试发地址'" class="spaced"><el-input v-model.trim="test[c]" :placeholder="c+'试发地址'"/></el-form-item>
     </section>
   </el-form>
-  <div class="wizard-footer"><el-button @click="emit('close')">取消</el-button><el-button @click="send(true)">模拟试发</el-button><el-button type="primary" :disabled="!total" @click="send(false)">确认群发任务</el-button></div>
+  <div v-if="serverPreview" class="spaced" aria-label="服务端预览"><h3>服务端预览</h3><div v-for="c in serverPreview.channels" :key="c.channel" class="rule-text"><strong>{{c.channel}} · {{c.eligible}} 条可发送，{{c.skipped}} 条跳过</strong><p>{{c.content}}</p></div></div><div class="wizard-footer"><el-button @click="emit('close')">取消</el-button><el-button :loading="pending" @click="previewOnServer">服务端预览</el-button><el-button :disabled="pending" @click="send(true)">模拟试发</el-button><el-button type="primary" :disabled="!total||pending" @click="send(false)">确认群发任务</el-button></div>
 </section>
 </template>

@@ -28,8 +28,8 @@ class ApiSecurity {
         return http.csrf(csrf -> csrf.disable())
                 .formLogin(form -> form.disable()).httpBasic(basic -> basic.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(rules -> rules.requestMatchers(org.springframework.http.HttpMethod.GET, "/internal/health/live")
-                        .permitAll().requestMatchers("/admin-api/integrity/questionnaires", "/admin-api/integrity/questionnaires/**")
+                .authorizeHttpRequests(rules -> rules.requestMatchers(org.springframework.http.HttpMethod.GET, "/internal/health/live", "/public-api/integrity/activities/*")
+                        .permitAll().requestMatchers("/admin-api/integrity/**")
                         .authenticated().anyRequest().denyAll())
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint((request, response, failure) -> error(response, json, 401, "请通过获准入口认证"))

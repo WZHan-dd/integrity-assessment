@@ -1,11 +1,11 @@
 import {emailPattern,phonePattern,type Activity,type Contact} from './model'
 export type Channel='短信'|'邮件'
-export interface Template { id:string; name:string; channel:Channel; purpose:'邀请'|'提醒'; body:string }
-export interface RecipientDelivery { phone:string; address:string; state:'已发送'|'可重试'|'地址无效' }
+export interface Template { id:string; revision?:number; name:string; channel:Channel; purpose:'邀请'|'提醒'; body:string }
+export interface RecipientDelivery { phone:string; address:string; state:string; reason?:string }
 export const channels:Channel[]=['短信','邮件']
 export const variables=['活动名称','调查说明','截止时间','公共问卷链接']
 export function renderMessage(body:string,a:Activity,origin=location.origin){
-  const values:Record<string,string>={'活动名称':a.name,'调查说明':a.description,'截止时间':a.end.replace('T',' '),'公共问卷链接':origin+'/s/'+a.id,'链接':origin+'/s/'+a.id}
+  const values:Record<string,string>={'活动名称':a.name,'调查说明':a.description,'截止时间':a.end.replace('T',' '),'公共问卷链接':origin+'/s/'+(a.slug??a.id),'链接':origin+'/s/'+(a.slug??a.id)}
   return body.replace(/\{([^{}]+)\}/g,(token,key)=>values[key]??token)
 }
 export function simulateRecipients(people:Contact[],channel:Channel):RecipientDelivery[]{

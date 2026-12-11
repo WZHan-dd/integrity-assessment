@@ -2,28 +2,29 @@
 import {computed,ref} from 'vue'
 import {ElMessage,ElMessageBox} from 'element-plus'
 import {emailPattern,phonePattern,type Contact} from './model'
-const props=defineProps<{people:Contact[];editable:boolean}>()
-const emit=defineEmits<{change:[Contact[]];import:[];pick:[]}>()
-const search=ref(''), page=ref(1), selected=ref<Contact[]>([]), adding=ref(false)
+const props=defineProps<{people:Contact[];editable:boolean;canExport?:boolean}>()
+const emit=defineEmits<{change:[Contact[]];import:[];pick:[];export:[]}>()
+const search=ref(''), group=ref(''), page=ref(1), selected=ref<Contact[]>([]), adding=ref(false)
 const person=ref<Contact>({name:'',phone:'',email:'',group:''})
-const matches=computed(()=>props.people.filter(p=>[p.name,p.phone,p.email,p.group].some(v=>v.includes(search.value.trim()))))
+const groups=computed(()=>[...new Set(props.people.map(p=>p.group).filter(Boolean))])
+const matches=computed(()=>props.people.filter(p=>(!group.value||p.group===group.value)&&[p.name,p.phone,p.email,p.group].some(v=>v.includes(search.value.trim()))))
 const shown=computed(()=>matches.value.slice((page.value-1)*20,page.value*20))
 function add(){
   const p=person.value
   if(!p.name||!phonePattern.test(p.phone)||(p.email&&!emailPattern.test(p.email))){ElMessage.warning('请检查姓名、手机号或邮箱格式');return}
   if(props.people.some(existing=>existing.phone===p.phone)){ElMessage.warning('该手机号已在本次活动名单中');return}
-  emit('change',[...props.people,{...p}]);adding.value=false;ElMessage.success('已添加至本次活动')
+  emit('change',[...props.people,{...p}]);adding.value=false
 }
 async function remove(){
   const phones=new Set(selected.value.map(p=>p.phone))
   if(!phones.size)return
   try{await ElMessageBox.confirm('从本次活动移除 '+phones.size+' 位联系人？','确认批量删除',{confirmButtonText:'移除',cancelButtonText:'取消'})}catch{return}
-  emit('change',props.people.filter(p=>!phones.has(p.phone)));selected.value=[];page.value=1;ElMessage.success('名单已更新')
+  emit('change',props.people.filter(p=>!phones.has(p.phone)));selected.value=[];page.value=1
 }
 </script>
 <template>
 <div class="filters whitelist-tools">
-  <el-input v-model="search" placeholder="搜索活动名单" clearable @input="page=1"/>
+  <el-input v-model="search" placeholder="搜索活动名单" clearable @input="page=1"/><el-select v-if="groups.length" v-model="group" placeholder="全部分组" clearable @change="page=1"><el-option v-for="option in groups" :key="option" :value="option" :label="option"/></el-select><el-button v-if="canExport" @click="emit('export')">导出名单</el-button>
   <template v-if="editable">
     <el-button type="primary" @click="emit('import')">批量导入</el-button>
     <el-button @click="person={name:'',phone:'',email:'',group:''};adding=true">手动添加</el-button>

@@ -21,7 +21,8 @@
     "dev:service": "bash scripts/run-service.sh",
     "test:api": "node --test tests/questionnaire-api.test.mjs",
     "test:migrations": "bash tests/migrations.sh",
-    "test:default-artifact": "bash tests/default-artifact.sh"
+    "test:default-artifact": "bash tests/default-artifact.sh",
+    "test:activities": "node --test tests/activity-api.test.mjs"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.1",

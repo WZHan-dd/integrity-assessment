@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {ElMessageBox} from 'element-plus'
+import {activityApi,type ImportRow} from './activity-api'
 import {headings,parse,workbook} from './files'
 import type {Contact} from './model'
-const props=defineProps<{existing:Contact[]; title:string;allowReplace?:boolean}>()
-const emit=defineEmits<{close:[];import:[Contact[],boolean]}>()
+const props=defineProps<{existing:Contact[]; title:string;allowReplace?:boolean;activityId?:string;serverPreview?:boolean}>()
+const emit=defineEmits<{close:[];import:[Contact[],boolean,ImportRow[]]}>()
 const rows=ref<Awaited<ReturnType<typeof parse>>>([])
 const error=ref(''), busy=ref(false), replace=ref(false), uploaded=ref<File>()
 watch(replace,()=>{if(uploaded.value)void parseFile(uploaded.value)})
@@ -20,11 +21,11 @@ async function upload(event:Event){
 }
 async function parseFile(file:File){
   rows.value=[];page.value=1;onlyErrors.value=false;error.value='';busy.value=true
-  try{rows.value=await parse(file,replace.value?[]:props.existing);if(!rows.value.length)error.value='模板中没有数据行'}catch(e){error.value=(e as Error).message||'无法解析 Excel 文件'}finally{busy.value=false}
+  try{const parsed=await parse(file,replace.value?[]:props.existing);rows.value=props.serverPreview?(await activityApi.previewRoster(props.activityId,parsed,replace.value)).map((row,i)=>!props.activityId&&parsed[i]?.error?{...row,error:parsed[i].error}:row):parsed;if(!rows.value.length)error.value='模板中没有数据行'}catch(e){error.value=(e as Error).message||'无法解析 Excel 文件'}finally{busy.value=false}
 }
 async function confirmImport(){
   if(replace.value)try{await ElMessageBox.confirm('以 '+valid.value.length+' 条有效记录覆盖当前活动草稿名单？','确认覆盖名单',{confirmButtonText:'覆盖名单',cancelButtonText:'取消'})}catch{return}
-  emit('import',valid.value.map(row=>row.person),replace.value)
+  emit('import',valid.value.map(row=>row.person),replace.value,rows.value)
 }
 </script>
 <template>

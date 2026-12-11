@@ -27,6 +27,7 @@ export default defineConfig(({command})=>{
     server:{
       cors:false,
       proxy:{
+        '/public-api/integrity':'http://127.0.0.1:4181',
         [api]:{
           target:'http://127.0.0.1:4181',
           configure(proxy){

@@ -4,15 +4,18 @@ export type Answer = string | number | string[] | Record<string,string>
 export interface Question { id:string; type:typeof types[number]; title:string; required:boolean; options:string[]; scoreMin?:number; scoreMax?:number; maxChoices?:number; exclusiveOptions?:string[]; optionIds?:string[]; rows:string[]; source:string; equals:string; jump:string; jumpValue:string }
 export interface Survey { id:string; name:string; description:string; version:number; questions:Question[]; sourceMaterial?:{text:string; label:string; note?:string}; rules?:Rule[] }
 export interface Contact { name:string; phone:string; email:string; group:string }
-export interface Activity { id:string; name:string; description:string; surveyId:string; snapshot?:Survey; snapshotHistory?:{survey:Survey; people:Contact[]; publishedAt:string}[]; people:Contact[]; start:string; end:string; channels:string[]; published:boolean; archived:boolean; ended?:boolean; otpMinutes?:number; trialKey?:string }
+export interface Activity { id:string; name:string; description:string; surveyId:string; snapshot?:Survey; slug?:string; revision?:number; surveyVersion?:number; peopleCount?:number; publishProblem?:string; publication?:number; hasFormalBatch?:boolean; status?:ActivityStatus; allowed?:ActivityPermissions; snapshotHistory?:{survey:Survey; people:Contact[]; publishedAt:string}[]; people:Contact[]; start:string; end:string; channels:string[]; published:boolean; archived:boolean; ended?:boolean; otpMinutes?:number; trialKey?:string }
+export type ActivityStatus='草稿'|'未开始'|'进行中'|'已结束'|'已归档'
+export interface ActivityPermissions {draft:boolean;remove:boolean;retract:boolean;end:boolean;archive:boolean;restore:boolean;send:boolean;copy?:boolean;rosterEdit?:boolean;export?:boolean}
 export interface Response { id:string; activityId:string; answers:Record<string,Answer> }
-export interface Delivery { id:string; activityId:string; channel:string; kind:string; total:number; failed:number; time:string; retryable?:number; batch?:string; records?:RecipientDelivery[]; content?:string }
+export interface Delivery { id:string; activityId:string; channel:string; kind:string; total:number; failed:number; time:string; retryable?:number; status?:string; completed?:number; batch?:string; records?:RecipientDelivery[]; content?:string }
 export const uid = () => crypto.randomUUID()
 export const clone = <T>(value:T):T => JSON.parse(JSON.stringify(value))
 export const question = (type:Question['type']):Question => ({id:uid(),type,title:'',required:type!=='说明文字',options:['选项一','选项二'],rows:['服务规范','沟通透明'],source:'',equals:'',jump:'',jumpValue:''})
 export const phonePattern = /^1[3-9]\d{9}$/
 export const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-export function status(activity:Activity) {
+export function status(activity:Activity):ActivityStatus {
+  if(activity.status)return activity.status
   if(activity.archived) return '已归档'
   if(!activity.published) return '草稿'
   if(activity.ended) return '已结束'

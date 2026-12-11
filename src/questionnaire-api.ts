@@ -4,21 +4,22 @@ const root='/admin-api/integrity/questionnaires'
 export class QuestionnaireError extends Error {
   constructor(message:string,readonly field='',readonly status=0){super(message)}
 }
-async function request<T>(path='',method='GET',body?:unknown):Promise<T>{
+export async function callApi<T>(url:string,method='GET',body?:unknown):Promise<T>{
   let response:Response
   try{
-    response=await fetch(root+path,{
-      method,credentials:'same-origin',
+    response=await fetch(url,{
+      method,credentials:'same-origin',signal:AbortSignal.timeout(20000),
       headers:body===undefined?undefined:{'Content-Type':'application/json'},
       body:body===undefined?undefined:JSON.stringify(body),
     })
-  }catch{throw new QuestionnaireError('问卷服务连接失败，请检查本地后端后重试')}
+  }catch{throw new QuestionnaireError('业务服务连接失败，请检查后端后重试')}
   const result=await response.json().catch(()=>null)
   if(!response.ok||!result||result.code!==0){
-    throw new QuestionnaireError(result?.msg||'问卷服务未返回有效结果',result?.data?.field||'',response.status)
+    throw new QuestionnaireError(result?.msg||'业务服务未返回有效结果',result?.data?.field||'',response.status)
   }
   return result.data as T
 }
+const request=<T>(path='',method='GET',body?:unknown)=>callApi<T>(root+path,method,body)
 export const questionnaireApi={
   async list(){
     const result:Survey[]=[]
