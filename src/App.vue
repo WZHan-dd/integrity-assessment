@@ -25,7 +25,8 @@ defineProps<{operatorName?:string}>()
 defineEmits<{operatorPassword:[];operatorLogout:[]}>()
 
 const localDemo=import.meta.env.DEV
-const syntheticLab=import.meta.env.VITE_SYNTHETIC_BALLOTS==='true'
+const syntheticLab=localDemo&&import.meta.env.VITE_SYNTHETIC_BALLOTS==='true'
+const showFixtureControls=syntheticLab&&(import.meta.env.VITE_SHOW_TEST_TOOLS==='true'||new URLSearchParams(location.search).get('panel')==='sms')
 const external=location.pathname.startsWith('/s/')
 const surveys=ref<Survey[]>([]), surveyLoading=ref(false), surveyError=ref(''), savingSurvey=ref(false), savingActivity=ref(false)
 const serverIssue=ref<{field:string;message:string}>()
@@ -608,7 +609,7 @@ async function openBatch(row:Delivery){
         <template v-else-if="detail">
           <el-button link type="primary" @click="detail.archived?openArchive():go('测评活动')">‹ 返回活动列表</el-button>
           <el-alert v-if="detail.archived" title="此活动已归档。历史数据可在「测评活动 → 已归档」查看。" type="info" :closable="false"><el-button link type="primary" @click="openArchive">查看已归档活动</el-button></el-alert>
-          <section class="panel spaced detail-head"><div class="page-title"><div><div class="inline"><h1>{{detail.name}}</h1><el-tag :type="label(detail)">{{status(detail)}}</el-tag></div><p>{{time(detail.start)}} 至 {{time(detail.end)}}（北京时间）</p></div><div><el-button v-if="allowed(detail).draft" type="primary" @click="start(detail)">继续编辑</el-button><el-button v-if="localDemo&&syntheticLab&&detail.syntheticLab" @click="showTestTools=true">模拟短信与验证码</el-button><el-button v-if="detail.published" tag="a" :href="link(detail)" target="_blank" rel="noopener">{{localDemo&&syntheticLab&&detail.syntheticLab?'访问测试问卷':'打开公共活动链接'}}</el-button><el-button v-if="allowed(detail).send" type="primary" @click="tab='消息发送'">{{allowed(detail).formalInvite?'发送邀请':'短信试发'}}</el-button></div></div><div class="progress-line"><span>调研对象 {{totalPeople(detail)}} 人 · {{localDemo&&syntheticLab&&detail.syntheticLab?'测试作答已回收 '+recovered+' 份':detail.resultsAvailable?'已回收 '+(detail.ballotCount??0)+' 份':'尚未发布'}}</span></div></section>
+          <section class="panel spaced detail-head"><div class="page-title"><div><div class="inline"><h1>{{detail.name}}</h1><el-tag :type="label(detail)">{{status(detail)}}</el-tag></div><p>{{time(detail.start)}} 至 {{time(detail.end)}}（北京时间）</p></div><div><el-button v-if="allowed(detail).draft" type="primary" @click="start(detail)">继续编辑</el-button><el-button v-if="showFixtureControls&&detail.syntheticLab" @click="showTestTools=true">模拟短信与验证码</el-button><el-button v-if="detail.published" tag="a" :href="link(detail)" target="_blank" rel="noopener">{{localDemo&&syntheticLab&&detail.syntheticLab?'访问测试问卷':'打开公共活动链接'}}</el-button><el-button v-if="allowed(detail).send" type="primary" @click="tab='消息发送'">{{allowed(detail).formalInvite?'发送邀请':'短信试发'}}</el-button></div></div><div class="progress-line"><span>调研对象 {{totalPeople(detail)}} 人 · {{localDemo&&syntheticLab&&detail.syntheticLab?'测试作答已回收 '+recovered+' 份':detail.resultsAvailable?'已回收 '+(detail.ballotCount??0)+' 份':'尚未发布'}}</span></div></section>
           <section v-if="guide" class="panel spaced activity-guide">
             <div class="section-title"><div><h2>活动工作指引</h2><p class="muted">下一步：{{guide.recommendation.description}}</p></div><el-button type="primary" plain @click="guideAction(guide.recommendation.key)">{{guide.recommendation.action}}</el-button></div>
             <details><summary>{{guide.tasks.filter(task=>task.done).length}} / {{guide.tasks.length}} 项已完成 · 查看任务进度</summary>
@@ -627,12 +628,13 @@ async function openBatch(row:Delivery){
               </div></div>
               <p class="muted">收到送达回执后才计为已送达。<span v-if="!allowed(detail).formalInvite">当前未启用批量邀请。试发仅限获准号码。</span></p>
               <MessageBatch v-if="batch&&detail" :activity="detail" :templates="templates" :formal-invite="!!allowed(detail).formalInvite" @close="batch=false" @deliver="deliver"/>
-              <h3 class="spaced">短信发送记录</h3>
+              <h3 class="spaced">{{detail.syntheticLab?'隔离测试发送记录':'短信发送记录'}}</h3>
+              <el-alert v-if="detail.syntheticLab" title="此活动仅用于验收。下列记录来自本机模拟通道，未发送到手机。" type="warning" :closable="false"/>
               <el-table :data="deliveries.filter(item=>item.channel==='短信')" empty-text="暂无发送记录">
                 <el-table-column label="发送时间（北京时间）" min-width="185"><template #default="{row}">{{new Date(row.time).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}}</template></el-table-column>
                 <el-table-column prop="kind" label="消息用途" min-width="120"/>
                 <el-table-column prop="total" label="发送人数" width="90"/>
-                <el-table-column prop="completed" label="已送达" width="80"/>
+                <el-table-column prop="completed" :label="detail.syntheticLab?'模拟完成':'已送达'" width="90"/>
                 <el-table-column label="待确认" width="80"><template #default="{row}">{{(row.pending??0)+(row.accepted??0)+(row.unknown??0)}}</template></el-table-column>
                 <el-table-column prop="failed" label="失败" width="75"/>
                 <el-table-column prop="status" label="发送状态" min-width="180"/>
@@ -664,7 +666,7 @@ async function openBatch(row:Delivery){
     </main>
   </div>
   <el-dialog v-model="editingDeadline" title="延长截止时间（北京时间）" width="min(450px,95vw)"><input v-model="deadline" type="datetime-local" aria-label="新截止时间"/><template #footer><el-button @click="editingDeadline=false">取消</el-button><el-button type="primary" :loading="deadlineBusy" @click="applyDeadline">确认延期</el-button></template></el-dialog>
-  <el-dialog v-if="localDemo&&syntheticLab&&detail?.syntheticLab" v-model="showTestTools" title="模拟短信与验证码" width="min(900px,96vw)"><TestRun v-if="showTestTools" :key="detail.id" :activity="detail" @clear="showTestTools=false;go('测评活动')"/></el-dialog>
+  <el-dialog v-if="showFixtureControls&&detail?.syntheticLab" v-model="showTestTools" title="模拟短信与验证码" width="min(900px,96vw)"><TestRun v-if="showTestTools" :key="detail.id" :activity="detail" @clear="showTestTools=false;go('测评活动')"/></el-dialog>
   <ImportDialog v-if="importTarget" title="导入调研对象名单" :existing="importTarget==='wizard'?(draft?.people??[]):(detail?.people??[])" @close="importTarget=''" :activity-id="importTarget==='wizard'&&draft?.revision?draft.id:detail?.id" server-preview allow-replace @import="applyImport"/>
   <el-dialog :model-value="!!preview" :title="previewMode==='mobile'?'移动端预览与试答':'电脑端预览与试答'" :width="previewMode==='mobile'?'min(480px,94vw)':'min(840px,94vw)'" @close="preview=undefined"><el-alert v-if="trialDone" title="试答完成，本次试答未计入回收结果。" type="success" :closable="false"/><AnswerForm v-if="preview&&!trialDone" :key="preview.id" :survey="preview" preview @submit="finishTrial"/><div v-if="trialDone" class="inline spaced"><el-button @click="trialDone=false">重新试答</el-button><el-button v-if="activityTrial&&((detail&&!detail.published)||draft)" type="primary" @click="advanceAfterTrial">继续发布设置</el-button></div></el-dialog>
   <el-dialog :model-value="!!versionList" title="问卷版本" width="min(520px,94vw)" @close="versionList=undefined"><el-table :data="versionList??[]"><el-table-column prop="version" label="版本"/><el-table-column prop="name" label="问卷名称"/><el-table-column label="操作"><template #default="{row}"><el-button link type="primary" @click="versionList=undefined;showPreview(row)">预览版本</el-button></template></el-table-column></el-table></el-dialog>

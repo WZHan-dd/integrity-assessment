@@ -265,7 +265,7 @@ public class ActivityMessages {
         long pending=tasks.stream().filter(t->Set.of("QUEUED","SENDING").contains(t.state())).count();
         var result=json.createObjectNode().put("id",batch.id()).put("batch",batch.request())
                 .put("activityId",id).put("channel",channelLabel(batch.channel())).put("time",batch.time()).put("transport",batch.transport())
-                .put("kind",switch(batch.kind()){case "TEST"->"模板试发";case "TEST_R"->"试发重试";case "RETRY"->"邀请重试";default->mock?"正式邀请（模拟）":"正式邀请";})
+                .put("kind",switch(batch.kind()){case "TEST"->mock?"模拟试发":"模板试发";case "TEST_R"->mock?"模拟试发重试":"试发重试";case "RETRY"->"邀请重试";default->mock?"正式邀请（模拟）":"正式邀请";})
                 .put("total",tasks.size()).put("failed",failed).put("retryable",retryable).put("completed",completed)
                 .put("accepted",accepted).put("unknown",unknown).put("pending",pending)
                 .put("status",mock?(pending+accepted>0?"模拟处理中":unknown>0?"模拟状态待核对":failed>0?"模拟完成，有失败":"模拟回执已记录"):

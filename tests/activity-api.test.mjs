@@ -84,7 +84,7 @@ test('activity workflow, frozen versions, roster isolation, outbound idempotency
   assert.deepEqual(selected.data.channels.map(c=>c.eligible),[1,1])
   const trial=await call('POST',messages,{...send,requestId:randomUUID(),testOnly:true,test:{短信:'19950000888',邮件:'test@example.test'}})
   assert.equal(trial.status,200)
-  assert.ok(trial.data.every(b=>b.kind==='模板试发'))
+  assert.ok(trial.data.every(b=>b.kind===(b.transport==='MOCK'?'模拟试发':'模板试发')))
   const [first,replayed]=await Promise.all([call('POST',messages,send),call('POST',messages,send)])
   assert.equal(first.status,200);assert.equal(replayed.status,200)
   assert.deepEqual(first.data.map(x=>x.id),replayed.data.map(x=>x.id))
