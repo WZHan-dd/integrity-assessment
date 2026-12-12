@@ -10,7 +10,7 @@ mode="${1:---check}"
 set -a
 source .local/runtime.env
 set +a
-for key in INTEGRITY_SMS_LIVE_ENABLED INTEGRITY_SMS_USER INTEGRITY_SMS_PASSWORD INTEGRITY_SMS_SINGLE_URL INTEGRITY_SMS_BATCH_URL INTEGRITY_SMS_SIGNATURE INTEGRITY_SMS_TEST_RECIPIENTS INTEGRITY_SMS_ENCODING INTEGRITY_SMS_SERVICE INTEGRITY_SMS_EXTENSION INTEGRITY_OTP_TEMPLATE; do
+for key in INTEGRITY_SMS_LIVE_ENABLED INTEGRITY_SMS_CANARY_INVITE_ENABLED INTEGRITY_SMS_USER INTEGRITY_SMS_PASSWORD INTEGRITY_SMS_SINGLE_URL INTEGRITY_SMS_BATCH_URL INTEGRITY_SMS_SIGNATURE INTEGRITY_SMS_TEST_RECIPIENTS INTEGRITY_SMS_ENCODING INTEGRITY_SMS_SERVICE INTEGRITY_SMS_EXTENSION INTEGRITY_OTP_TEMPLATE; do
   unset "$key"
 done
 while IFS= read -r line || [[ -n "$line" ]]; do
@@ -19,7 +19,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   [[ "$line" == *=* ]] || { echo '短信配置含格式错误行。' >&2; exit 2; }
   key="${line%%=*}"
   case "$key" in
-    INTEGRITY_SMS_LIVE_ENABLED|INTEGRITY_SMS_USER|INTEGRITY_SMS_PASSWORD|INTEGRITY_SMS_SINGLE_URL|INTEGRITY_SMS_BATCH_URL|INTEGRITY_SMS_SIGNATURE|INTEGRITY_SMS_TEST_RECIPIENTS|INTEGRITY_SMS_ENCODING|INTEGRITY_SMS_SERVICE|INTEGRITY_SMS_EXTENSION|INTEGRITY_OTP_TEMPLATE)
+    INTEGRITY_SMS_LIVE_ENABLED|INTEGRITY_SMS_CANARY_INVITE_ENABLED|INTEGRITY_SMS_USER|INTEGRITY_SMS_PASSWORD|INTEGRITY_SMS_SINGLE_URL|INTEGRITY_SMS_BATCH_URL|INTEGRITY_SMS_SIGNATURE|INTEGRITY_SMS_TEST_RECIPIENTS|INTEGRITY_SMS_ENCODING|INTEGRITY_SMS_SERVICE|INTEGRITY_SMS_EXTENSION|INTEGRITY_OTP_TEMPLATE)
       export "$key=${line#*=}" ;;
     *) echo '短信配置包含未知配置项。' >&2; exit 2 ;;
   esac
@@ -56,6 +56,9 @@ admin=("$mysql" "--defaults-file=$PWD/.local/mysql-admin.cnf" -Nse)
 export INTEGRITY_API_PORT=4241 INTEGRITY_WEB_PORT=4242 INTEGRITY_PUBLIC_ORIGIN=http://127.0.0.1:4242
 export INTEGRITY_DB_URL="jdbc:mysql://127.0.0.1:43306/$db"
 export INTEGRITY_SMS_MODE=mengwang INTEGRITY_SMS_LOCAL_CANARY=true INTEGRITY_OTP_ENABLED=true
+export INTEGRITY_SMS_CANARY_INVITE_ENABLED="${INTEGRITY_SMS_CANARY_INVITE_ENABLED:-false}"
+export VITE_SMS_CANARY=true
+export VITE_SMS_CANARY_INVITE_ENABLED="$INTEGRITY_SMS_CANARY_INVITE_ENABLED"
 export INTEGRITY_OTP_KEY="$(openssl rand -hex 32)" INTEGRITY_SMS_PULL_REPORTS=false
 export INTEGRITY_EMAIL_MODE=off INTEGRITY_MESSAGES_FORMAL_ENABLED=false
 # VerificationService uses the dispatcher's existing per-channel throttle.
@@ -101,9 +104,10 @@ const q=await call('/questionnaires',{name:'验证码联调测试问卷',descrip
 const a=await call('/activities/publish',{name:'单条验证码真实联调',description:'仅限获准测试号码',
   surveyId:q.id,surveyVersion:q.version,startMode:'immediate',durationHours:2,channels:['短信'],
   people:[{name:'授权测试收件人',phone:process.env.INTEGRITY_SMS_TEST_RECIPIENTS,email:'',group:''}]})
+console.log('管理端活动详情 http://127.0.0.1:4242/?activity='+a.id)
 console.log('验证码测试页面 http://127.0.0.1:4242/s/'+a.slug)
 console.log('通道及最新脱敏反馈 http://127.0.0.1:4242/admin-api/integrity/sms-canary')
-console.log('初始化未发送短信。只有在 H5 主动点击获取验证码后才会尝试发送。')
+console.log('初始化未发送短信。由获准操作者在 H5 获取验证码，或在已开启邀请试发时通过管理端单条试发。')
 JS
 (
   unset INTEGRITY_SMS_USER INTEGRITY_SMS_PASSWORD INTEGRITY_SMS_SINGLE_URL INTEGRITY_SMS_BATCH_URL

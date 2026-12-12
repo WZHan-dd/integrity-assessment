@@ -21,6 +21,27 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ProviderProtocolTest {
     @Test
+    void liveCanaryAllowsOnlySeparatelyApprovedSingleInvite(){
+        var env=new MockEnvironment().withProperty("integrity.sms.local-canary","true")
+                .withProperty("integrity.sms.test-recipients","19960000001")
+                .withProperty("integrity.messages.formal-enabled","true");
+        var sms=new MessageTransport(){
+            public String channel(){return "SMS";}
+            public String mode(){return "MENGWANG";}
+            public int batchSize(){return 100;}
+            public Duration interval(){return Duration.ZERO;}
+            public Outcome send(Envelope envelope){throw new AssertionError("No outbound call in policy test");}
+        };
+        var guard=new MessageChannels(List.of(sms),env);
+        assertThrows(com.integrity.web.ApiException.class,()->guard.authorize(sms,true,List.of("19960000001")));
+        env.setProperty("integrity.sms.canary-invite-enabled","true");
+        assertDoesNotThrow(()->guard.authorize(sms,true,List.of("19960000001")));
+        assertThrows(com.integrity.web.ApiException.class,()->guard.authorize(sms,false,List.of("19960000001")));
+        assertThrows(com.integrity.web.ApiException.class,()->guard.authorize(sms,true,List.of("19960000002")));
+        assertThrows(com.integrity.web.ApiException.class,()->guard.authorize(sms,true,List.of("19960000001","19960000002")));
+    }
+
+    @Test
     void mengwangUsesSeparateEndpointsEncodingAccurateIdsAndConservativeFailures() throws Exception {
         var requests=new CopyOnWriteArrayList<String>();
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);

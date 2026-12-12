@@ -1,7 +1,7 @@
 import {emailPattern,phonePattern,type Activity,type Contact} from './model'
 export type Channel='短信'|'邮件'
 export interface Template { id:string; revision?:number; name:string; channel:Channel; purpose:'邀请'|'提醒'|'截止提醒'; body:string; subject?:string; preset?:boolean }
-export interface RecipientDelivery { phone:string; address:string; state:string; reason?:string }
+export interface RecipientDelivery { phone:string; address:string; state:string; reason?:string;guidance?:string }
 export const channels:Channel[]=['短信','邮件']
 export const templatePresets:Template[]=channels.flatMap(channel=>([
   {purpose:'邀请',name:'调查邀请',body:'您好，诚邀您参加「{活动名称}」。请于 {截止时间} 前填写：{公共问卷链接}'},

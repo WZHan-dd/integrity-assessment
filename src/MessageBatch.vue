@@ -4,6 +4,8 @@ import {ElMessage,ElMessageBox} from 'element-plus'
 import {emailPattern,phonePattern,uid,type Activity,type Delivery} from './model'
 import {activityApi,type SendRequest,type SendPreview} from './activity-api'
 import {channels,renderMessage,smsLength,templatePresets,type Channel,type Template} from './messages'
+const smsCanary=import.meta.env.DEV&&import.meta.env.VITE_SMS_CANARY==='true'
+const canaryInviteEnabled=import.meta.env.VITE_SMS_CANARY_INVITE_ENABLED==='true'
 const props=defineProps<{activity:Activity;templates:Template[]}>()
 const emit=defineEmits<{close:[];deliver:[Delivery[]]}>()
 const selected=ref<Channel[]>(props.activity.channels.filter(c=>channels.includes(c as Channel)) as Channel[])
@@ -53,7 +55,7 @@ async function previewOnServer(){
   finally{pending.value=false}
 }
 async function send(testOnly:boolean){
-  if(pending.value)return
+  if(pending.value||smsCanary&&(!testOnly||!canaryInviteEnabled))return
   if(!selected.value.length||selected.value.some(c=>!bodies.value[c].trim())){ElMessage.warning('请选择渠道并填写消息内容');return}
   pending.value=true
   try{
@@ -77,6 +79,11 @@ async function send(testOnly:boolean){
       try{await ElMessageBox.confirm(description,mock?'确认正式群发（模拟）':'确认真实群发',
         {confirmButtonText:mock?'确认模拟群发':'确认真实发送',cancelButtonText:'返回检查'})}catch{return}
     }
+    if(testOnly&&!(import.meta.env.DEV&&import.meta.env.VITE_SYNTHETIC_BALLOTS==='true')){
+      const summary=request.channels.map(channel=>channel+'：'+request.test[channel].replace(/(\d{3})\d{4}(\d{4})/,'$1****$2')).join('，')
+      try{await ElMessageBox.confirm('请核对试发地址。'+summary,'确认试发消息',{confirmButtonText:'确认试发',cancelButtonText:'取消'})}
+      catch{return}
+    }
     retryRequest=request
     const deliveries=await activityApi.send(props.activity.id,request)
     retryRequest=undefined
@@ -87,11 +94,11 @@ async function send(testOnly:boolean){
 }
 </script>
 <template>
-<section class="panel spaced batch-compose"><div class="section-title"><h3>准备群发</h3><el-button link @click="emit('close')">收起群发</el-button></div>
-  <p class="muted">{{activity.name}} · 截止 {{activity.end.replace('T',' ')}}。预计触达 {{reachable}} 人、发送 {{total}} 条。</p>
+<section class="panel spaced batch-compose"><div class="section-title"><h3>{{smsCanary?'单条邀请试发':'准备群发'}}</h3><el-button link @click="emit('close')">收起</el-button></div>
+  <p v-if="!smsCanary" class="muted">{{activity.name}} · 截止 {{activity.end.replace('T',' ')}}。预计触达 {{reachable}} 人、发送 {{total}} 条。</p>
   <el-form label-position="top" class="spaced" :inert="pending">
     <el-form-item label="发送渠道"><el-checkbox-group v-model="selected"><el-checkbox v-for="c in availableChannels" :key="c" :value="c">{{c}}</el-checkbox></el-checkbox-group></el-form-item>
-    <el-form-item label="发送对象"><el-radio-group v-model="scope"><el-radio value="全部">全部调查对象</el-radio><el-radio value="指定">指定对象</el-radio></el-radio-group></el-form-item>
+    <el-form-item v-if="!smsCanary" label="发送对象"><el-radio-group v-model="scope"><el-radio value="全部">全部调查对象</el-radio><el-radio value="指定">指定对象</el-radio></el-radio-group></el-form-item>
     <template v-if="scope==='指定'">
       <div class="inline">
         <el-input v-model="query" placeholder="搜索合作方、姓名、手机或邮箱"/>
@@ -115,6 +122,7 @@ async function send(testOnly:boolean){
       <el-form-item :label="c+'试发地址'" class="spaced"><el-input v-model.trim="test[c]" :placeholder="c+'试发地址'"/></el-form-item>
     </section>
   </el-form>
-  <div v-if="serverPreview" class="spaced" aria-label="发送预览"><h3>发送预览 · {{serverPreview.peopleCount}} 人</h3><div v-for="c in serverPreview.channels" :key="c.channel" class="rule-text"><strong>{{c.channel}} · {{c.eligible}} 条可发送，{{c.skipped}} 条跳过（{{c.transport==='MOCK'?'模拟':c.transport==='OFF'?'关闭':c.transport}}）</strong><p v-if="c.channel==='邮件'&&serverPreview.subject">{{serverPreview.subject}}</p><p>{{c.content}}</p></div></div><div class="wizard-footer"><el-button @click="emit('close')">取消</el-button><el-button :loading="pending" @click="previewOnServer">发送预览</el-button><el-button :disabled="pending" @click="send(true)">向测试地址试发</el-button><el-button type="primary" :disabled="!total||pending" @click="send(false)">确认群发任务</el-button></div>
+  <p v-if="smsCanary&&!canaryInviteEnabled" class="muted">尚未授权本次邀请试发。</p>
+  <div v-if="serverPreview" class="spaced" aria-label="发送预览"><h3>发送预览 · {{serverPreview.peopleCount}} 人</h3><div v-for="c in serverPreview.channels" :key="c.channel" class="rule-text"><strong>{{c.channel}} · {{c.eligible}} 条可发送，{{c.skipped}} 条跳过（{{c.transport==='MOCK'?'模拟':c.transport==='OFF'?'关闭':c.transport}}）</strong><p v-if="c.channel==='邮件'&&serverPreview.subject">{{serverPreview.subject}}</p><p>{{c.content}}</p></div></div><div class="wizard-footer"><el-button @click="emit('close')">取消</el-button><el-button v-if="!smsCanary" :loading="pending" @click="previewOnServer">发送预览</el-button><el-button :disabled="pending||(smsCanary&&!canaryInviteEnabled)" @click="send(true)">向测试地址试发</el-button><el-button v-if="!smsCanary" type="primary" :disabled="!total||pending" @click="send(false)">确认群发任务</el-button></div>
 </section>
 </template>

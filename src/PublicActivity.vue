@@ -4,6 +4,10 @@ import {activityApi} from './activity-api'
 import {callApi,QuestionnaireError} from './questionnaire-api'
 import AnswerForm from './AnswerForm.vue'
 import type {Answer,Survey} from './model'
+const localFixture=import.meta.env.DEV
+const successCaption=import.meta.env.DEV?'感谢参与。本次仅为合成数据测试。':''
+const fixtureNotice=import.meta.env.DEV?'隔离测试问卷 · 请勿填写真实人员或业务信息':''
+const fixtureVerificationNotice=import.meta.env.DEV?'测试问卷，请使用测试手机号。':''
 const slug=location.pathname.split('/')[2]??''
 const data=ref<Awaited<ReturnType<typeof activityApi.publicInfo>>>()
 const error=ref(''), notice=ref(''), phone=ref(''), code=ref(''), challenge=ref(''), busy=ref(false), verified=ref(false)
@@ -87,9 +91,9 @@ async function submit(answers:Record<string,Answer>){
 <main class="external">
   <header class="external-brand"><span class="brand-mark">廉</span> 廉洁测评</header>
   <article class="panel external-panel">
-    <el-result v-if="submitted" icon="success" title="提交成功" sub-title="感谢参与。本次仅为合成数据测试。"/>
-    <template v-else-if="survey">
-      <el-alert title="隔离测试问卷 · 请勿填写真实人员或业务信息" type="warning" :closable="false"/>
+    <el-result v-if="localFixture&&submitted" icon="success" title="提交成功" :sub-title="successCaption"/>
+    <template v-else-if="localFixture&&survey">
+      <el-alert :title="fixtureNotice" type="warning" :closable="false"/>
       <el-alert v-if="error" :title="error" type="error" role="alert" :closable="false"/>
       <el-alert v-if="closed||data?.status==='已结束'||data?.status==='已归档'" title="活动已结束，系统停止接收答卷。" type="warning" :closable="false"/>
       <AnswerForm v-else :survey="survey" stable-ids :busy="busy" :server-issue="serverIssue" @submit="submit"/>
@@ -97,18 +101,18 @@ async function submit(answers:Record<string,Answer>){
     <template v-else-if="data">
       <h1>{{data.name}}</h1><el-tag>{{data.status}}</el-tag><p v-if="data.description">{{data.description}}</p>
       <p class="muted spaced">开放时间 {{data.start.replace('T',' ')}} · 截止 {{data.end.replace('T',' ')}}（北京时间）</p>
-      <el-alert v-if="verified" title="验证码核验成功。正式作答尚未开放，本次核验不会签发资格。" type="success" :closable="false"/>
+      <el-alert v-if="verified" title="手机号验证通过。本活动暂未开放答卷填写。" type="success" :closable="false"/>
       <template v-else-if="data.verificationEnabled">
-        <el-alert class="spaced" type="info" :closable="false" :title="synthetic ? '测试问卷，请使用测试手机号。' : '此处仅用于已批准号码的验证码联调。正式作答尚未开放。'"/>
+        <el-alert class="spaced" type="info" :closable="false" :title="localFixture&&synthetic ? fixtureVerificationNotice : '请使用收到邀请时登记的手机号。'"/>
         <el-form label-position="top" class="spaced" @submit.prevent="verify">
-          <el-form-item label="测试手机号"><el-input v-model.trim="phone" inputmode="tel" maxlength="11" :disabled="busy" @input="challenge='';code=''"/></el-form-item>
+          <el-form-item :label="localFixture&&synthetic?'测试手机号':'手机号'"><el-input v-model.trim="phone" inputmode="tel" maxlength="11" :disabled="busy" @input="challenge='';code=''"/></el-form-item>
           <el-form-item label="短信验证码"><div class="otp-row"><el-input v-model.trim="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" :disabled="!challenge"/><el-button :disabled="busy||countdown>0" @click="requestCode">{{countdown?countdown+' 秒后重试':'获取验证码'}}</el-button></div></el-form-item>
           <el-alert v-if="notice" :title="notice" type="info" :closable="false"/>
           <el-alert v-if="error" :title="error" type="error" :closable="false"/>
           <el-button type="primary" class="full" native-type="submit" :loading="busy" :disabled="!challenge||code.length!==6">核验验证码</el-button>
         </el-form>
       </template>
-      <el-alert v-else class="spaced" type="info" :closable="false" :title="data.status==='未开始'?'调查尚未开始，请于开放时间返回。':data.status==='已结束'||data.status==='已归档'?'调查已结束，停止接收答卷。':'正式作答尚未开放。如需验收，请使用发起人提供的全流程测试链接。'"/>
+      <el-alert v-else class="spaced" type="info" :closable="false" :title="data.status==='未开始'?'调查尚未开始，请于开放时间返回。':data.status==='已结束'||data.status==='已归档'?'调查已结束，停止接收答卷。':'调查暂未开放作答，请联系调查发起方。'"/>
     </template>
     <el-alert v-else-if="error" type="warning" :title="error" :closable="false"/>
     <p v-else class="muted">正在查询活动状态…</p>

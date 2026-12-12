@@ -278,7 +278,7 @@ public class ActivityMessages {
         if(detail){
             result.put("content",batch.content()).put("subject",batch.subject());
             var rows=result.putArray("records");
-            for(var t:tasks)rows.addObject().put("address",t.address()).put("reason",t.reason()).put("attemptId",t.attempt()).put("providerRef",t.providerRef())
+            for(var t:tasks)rows.addObject().put("address",t.address()).put("reason",t.reason()).put("guidance",DeliveryFeedback.describe(t.reason())).put("attemptId",t.attempt()).put("providerRef",t.providerRef())
                     .put("state",switch(t.state()){
                         case "FAILED"->(mock?"模拟失败":"明确拒绝")+(t.retried()?"（已重试）":"（可重试）");
                         case "REJECTED"->"明确失败（不可重试）";case "UNDELIVERED"->"供应商回执未送达";

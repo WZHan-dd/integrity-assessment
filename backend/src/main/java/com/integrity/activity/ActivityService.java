@@ -53,8 +53,9 @@ public class ActivityService {
         return db.sql("""
                 SELECT id,slug,name,state,revision,survey_id,survey_version,publication_no,configuration,tenant_id
                 FROM assessment_activity WHERE tenant_id=:tenant AND state <> 'DELETED'
+                AND (:includeSynthetic OR COALESCE(configuration->>'$.syntheticLab','false')<>'true')
                 AND LOCATE(:search,name)>0 ORDER BY created_at DESC,id DESC
-                """).param("tenant",user.tenant()).param("search",query).query(this::row).list().stream()
+                """).param("tenant",user.tenant()).param("search",query).param("includeSynthetic",syntheticOnly).query(this::row).list().stream()
                 .filter(r -> filter.isEmpty() || state(r).equals(filter))
                 .map(r -> view(user,r,false)).toList();
     }
@@ -65,7 +66,8 @@ public class ActivityService {
         return db.sql("""
                 SELECT id,slug,name,state,revision,survey_id,survey_version,publication_no,configuration,tenant_id
                 FROM assessment_activity WHERE tenant_id=:tenant AND id=:id AND state <> 'DELETED'
-                """+(lock?" FOR UPDATE":"")).param("tenant",tenant).param("id",id).query(this::row)
+                AND (:includeSynthetic OR COALESCE(configuration->>'$.syntheticLab','false')<>'true')
+                """+(lock?" FOR UPDATE":"")).param("tenant",tenant).param("id",id).param("includeSynthetic",syntheticOnly).query(this::row)
                 .optional().orElseThrow(() -> new ApiException(404,"活动不存在","id"));
     }
 
@@ -91,7 +93,8 @@ public class ActivityService {
         return db.sql("""
                 SELECT id,slug,name,state,revision,survey_id,survey_version,publication_no,configuration,tenant_id
                 FROM assessment_activity WHERE slug=:slug AND state IN ('PUBLISHED','ENDED','ARCHIVED')
-                """+(lock?" FOR UPDATE":"")).param("slug",slug).query(this::row).optional();
+                AND (:includeSynthetic OR COALESCE(configuration->>'$.syntheticLab','false')<>'true')
+                """+(lock?" FOR UPDATE":"")).param("slug",slug).param("includeSynthetic",syntheticOnly).query(this::row).optional();
     }
 
     @Transactional

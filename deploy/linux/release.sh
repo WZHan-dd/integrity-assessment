@@ -19,7 +19,7 @@ mkdir -p "$stage/integrity-$revision/web" "$stage/integrity-$revision/install"
 cp "$artifact" "$stage/integrity-$revision/service.jar"
 cp -R dist/. "$stage/integrity-$revision/web/"
 cp deploy/linux/{integrity.env.example,integrity.service,nginx.conf.example,database.sql.example,activate.sh,backup.sh,restore.sh} "$stage/integrity-$revision/install/"
-cp docs/message-deployment.md "$stage/integrity-$revision/install/"
+cp docs/{message-deployment,real-service-cutover}.md "$stage/integrity-$revision/install/"
 
 mkdir -p .local/releases
 tar -czf ".local/releases/integrity-$revision.tar.gz" -C "$stage" "integrity-$revision"
