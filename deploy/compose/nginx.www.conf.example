@@ -1,0 +1,33 @@
+# Include beside the isolated/private and survey vhosts. Enable after certificate installation.
+limit_req_zone $binary_remote_addr zone=integrity_operator_login:10m rate=5r/m;
+server {
+    listen 9444 ssl;
+    server_name www.workvia.online;
+    ssl_certificate /etc/ssl/integrity/www-fullchain.pem;
+    ssl_certificate_key /etc/ssl/integrity/www-key.pem;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    root /opt/integrity/current/web;
+    client_max_body_size 8m;
+    limit_req_status 429;
+    location ^~ /internal/ { return 404; }
+    location ^~ /public-api/ { return 404; }
+    location ^~ /s/ { return 404; }
+    location = /admin-api/integrity/auth/login {
+        limit_except POST { deny all; }
+        limit_req zone=integrity_operator_login burst=3 nodelay;
+        proxy_set_header Host $host;
+        proxy_set_header Authorization "";
+        proxy_pass http://127.0.0.1:4181;
+    }
+    location ^~ /admin-api/integrity/ {
+        limit_req zone=integrity_admin burst=20 nodelay;
+        proxy_set_header Host $host;
+        proxy_set_header Authorization "";
+        proxy_pass http://127.0.0.1:4181;
+    }
+    location ^~ /admin-api/ { return 404; }
+    location / { try_files $uri /index.html; }
+}

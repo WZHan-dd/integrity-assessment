@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/admin-api/integrity/activities/{id}/results")
 class BallotResultsController {
+    private static final org.slf4j.Logger AUDIT=org.slf4j.LoggerFactory.getLogger("integrity.operator.audit");
     private final BallotResults results;
 
     BallotResultsController(BallotResults results){this.results=results;}
@@ -32,7 +33,9 @@ class BallotResultsController {
     @GetMapping("/export-report")
     @PreAuthorize("hasAuthority('integrity:results:summary') and hasAuthority('integrity:results:detail') and hasAuthority('integrity:results:export')")
     ResponseEntity<ApiResponse<BallotResults.Report>> report(@AuthenticationPrincipal Identity user,@PathVariable UUID id){
-        return privateResponse(results.report(user,id.toString(),false));
+        var report=results.report(user,id.toString(),false);
+        AUDIT.info("event=results_export tenant={} operator={} activity={}",user.tenant(),user.subject(),id);
+        return privateResponse(report);
     }
 
     private static <T> ResponseEntity<ApiResponse<T>> privateResponse(T data){

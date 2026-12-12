@@ -102,7 +102,12 @@ class ActivityController {
 
     @GetMapping(ROOT+"/{id}/roster/export")
     @PreAuthorize("hasAuthority('integrity:roster:read') and hasAuthority('integrity:roster:export')")
-    ApiResponse<List<ActivityService.Person>> export(@AuthenticationPrincipal Identity user,@PathVariable UUID id){return ApiResponse.ok(service.export(user,id.toString()));}
+    ApiResponse<List<ActivityService.Person>> export(@AuthenticationPrincipal Identity user,@PathVariable UUID id){
+        var people=service.export(user,id.toString());
+        org.slf4j.LoggerFactory.getLogger("integrity.operator.audit")
+                .info("event=roster_export tenant={} operator={} activity={}",user.tenant(),user.subject(),id);
+        return ApiResponse.ok(people);
+    }
 
     @GetMapping("/public-api/integrity/activities/{slug}")
     ResponseEntity<ApiResponse<ObjectNode>> publicInfo(@PathVariable UUID slug){

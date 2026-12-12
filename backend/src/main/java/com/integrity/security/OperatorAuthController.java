@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/admin-api/integrity/auth")
 class OperatorAuthController {
+    private static final org.slf4j.Logger AUDIT=org.slf4j.LoggerFactory.getLogger("integrity.operator.audit");
     private final ObjectProvider<StandaloneIdentity> accounts;
     OperatorAuthController(ObjectProvider<StandaloneIdentity> accounts){this.accounts=accounts;}
     record Session(String username,boolean passwordManaged){}
@@ -25,20 +26,28 @@ class OperatorAuthController {
 
     @PostMapping(value="/login",consumes=MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<ApiResponse<Void>> login(@RequestBody Credentials input,HttpServletRequest request){
-        standalone().login(request,input.username(),input.password());
+        try{
+            standalone().login(request,input.username(),input.password());
+        }catch(ApiException refused){
+            AUDIT.info("event=login_rejected");
+            throw refused;
+        }
+        AUDIT.info("event=login_success operator={}",input.username());
         return privateResponse(null);
     }
 
     @PostMapping(value="/logout",consumes=MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<ApiResponse<Void>> logout(HttpServletRequest request){
+    ResponseEntity<ApiResponse<Void>> logout(@AuthenticationPrincipal Identity user,HttpServletRequest request){
         standalone().verifyOrigin(request);
         request.getSession(false).invalidate();
+        AUDIT.info("event=logout tenant={} operator={}",user.tenant(),user.subject());
         return privateResponse(null);
     }
 
     @PostMapping(value="/password",consumes=MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<ApiResponse<Void>> password(@AuthenticationPrincipal Identity user,@RequestBody PasswordChange input,HttpServletRequest request){
         standalone().change(request,user,input.current(),input.replacement());
+        AUDIT.info("event=password_changed tenant={} operator={}",user.tenant(),user.subject());
         return privateResponse(null);
     }
 
