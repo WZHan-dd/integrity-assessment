@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 @Profile("local")
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name="integrity.standalone.enabled",havingValue="false",matchIfMissing=true)
 final class LocalDevelopmentIdentity implements IdentityAdapter {
     private final String writer;
     private final String reader;

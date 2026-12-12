@@ -2,17 +2,18 @@
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import {callApi} from './questionnaire-api'
 import {download} from './files'
-const props=defineProps<{activityId:string}>()
+const props=defineProps<{activityId:string;synthetic?:boolean}>()
 interface Bucket {option:string;count:number}
 interface Item {id:string;title:string;type:string;eligible:number;reached:number;answered:number;distribution:Bucket[];matrix:Record<string,Bucket[]>;average:number|null}
 interface Focus {questionId:string;question:string;option:string;count:number;answered:number}
 interface Summary {submitted:number;initialRoster:number;start:string;end:string;verified:number;trend:{date:string;count:number}[];messages:{channel:string;tasks:number;accepted:number;delivered:number;failed:number}[];questions:Item[];focus:Focus[];focusedBallots:number}
 type Details={questionId:string;title:string;value:unknown;focus:string[];type:string}[][]
-const base='/admin-api/integrity/activities/'+encodeURIComponent(props.activityId)+'/synthetic-results'
+const base='/admin-api/integrity/activities/'+encodeURIComponent(props.activityId)+(props.synthetic?'/synthetic-results':'/results')
 const summary=ref<Summary>(), details=ref<Details>(), error=ref(''), loading=ref(false)
-const tab=ref('调查概况'), question=ref(''), item=ref(''), keyword=ref('')
+const tab=ref('逐题统计'), question=ref(''), item=ref(''), keyword=ref('')
 const rate=(n:number,d:number)=>d?((100*n)/d).toFixed(1)+'%':'—'
 const text=(value:unknown)=>typeof value==='string'?value:JSON.stringify(value)
+const percentage=(n:number,d:number)=>d?Math.min(100,100*n/d):0
 const date=(value:string)=>value.replace('T',' ').slice(0,16)
 const notes=computed(()=>(details.value??[]).flatMap(ballot=>ballot.filter(f=>['单行文本','多行文本'].includes(f.type))))
 const flagged=computed(()=>(details.value??[]).filter(ballot=>ballot.some(f=>f.focus.length&&(!question.value||f.questionId===question.value)&&(!item.value||f.focus.includes(item.value)))&&(!keyword.value||ballot.some(f=>text(f.value).includes(keyword.value)))))
@@ -21,7 +22,7 @@ async function refresh(){
   try{summary.value=await callApi<Summary>(base)}
   catch(e){error.value=(e as Error).message}
 }
-onMounted(()=>{void refresh();timer=window.setInterval(refresh,5000)})
+onMounted(()=>{void refresh();void disclose();timer=window.setInterval(refresh,5000)})
 onUnmounted(()=>clearInterval(timer))
 async function disclose(){
   try{details.value=await callApi<Details>(base+'/details')}
@@ -66,10 +67,13 @@ async function exportResults(){
   <el-alert v-if="error" :title="error" type="warning" :closable="false"/>
   <template v-if="summary">
     <div class="section-title"><h2>测评结果</h2><div class="inline"><el-button @click="async()=>{await refresh();if(tab!=='调查概况')await disclose()}">刷新统计</el-button><el-button :loading="loading" @click="exportResults">导出 Excel</el-button></div></div>
-    <el-alert title="测试活动结果。试答、发送邀请和核验身份均不计入回收。" type="info" :closable="false"/>
+    <el-alert  :title="synthetic?'测试活动结果。仅成功提交的答卷计入回收。':'仅成功提交的答卷计入回收。'" type="info" :closable="false"/>
+    <dl class="result-metrics" aria-label="回收指标">
+      <div><dt>调研对象</dt><dd>{{summary.initialRoster}} 人</dd></div><div><dt>已回收问卷</dt><dd>{{summary.submitted}} 份</dd></div>
+      <div><dt>未完成作答</dt><dd>{{summary.initialRoster-summary.submitted}} 人</dd></div><div><dt>回收率</dt><dd>{{rate(summary.submitted,summary.initialRoster)}}</dd></div>
+    </dl>
     <el-tabs v-model="tab" @tab-change="(name:unknown)=>{if(name!=='调查概况')void disclose()}">
       <el-tab-pane label="调查概况" name="调查概况">
-        <p>已回收 {{summary.submitted}} 份 · 发布名单 {{summary.initialRoster}} 人 · 回收率 {{rate(summary.submitted,summary.initialRoster)}} · 总体未回收 {{summary.initialRoster-summary.submitted}} 份</p>
         <p>北京时间 {{date(summary.start)}} 至 {{date(summary.end)}} · 核验通过 {{summary.verified}} 人</p>
         <p class="muted">回收率以发布时名单为分母。发送任务含重试，不代表独立人数；受理、送达与填写状态分别计算。</p>
         <h3 class="spaced">每日回收</h3><el-table :data="summary.trend" empty-text="暂无回收"><el-table-column prop="date" label="日期（北京时间）"/><el-table-column prop="count" label="新增答卷"/></el-table>
@@ -77,13 +81,25 @@ async function exportResults(){
       </el-tab-pane>
       <el-tab-pane label="逐题统计" name="逐题统计">
         <p class="muted">选项占比以实际作答人数为分母。多选合计可超过 100%，矩阵每行单独计算。未作答指已经到达但未填写。</p>
-        <el-collapse><el-collapse-item v-for="q in summary.questions" :key="q.id" :title="q.title+' · 有效作答 '+q.answered+' 人'">
-          <p>符合显示条件 {{q.eligible}} 人 · 实际到达 {{q.reached}} 人 · 实际作答 {{q.answered}} 人 · 到达未答 {{q.reached-q.answered}} 人</p>
-          <p v-if="q.average!==null">平均分 {{q.average.toFixed(2)}}</p>
-          <p v-for="option in q.distribution" :key="option.option">{{option.option}} · {{option.count}} 人 · {{rate(option.count,q.answered)}}</p>
-          <div v-for="(cells,row) in q.matrix" :key="row"><strong>{{row}}</strong><p v-for="cell in cells" :key="cell.option">{{cell.option}} · {{cell.count}} 人 · {{rate(cell.count,cells.reduce((n,c)=>n+c.count,0))}}</p></div>
-          <p v-for="(note,i) in notes.filter(n=>n.questionId===q.id)" :key="i">{{note.value}}</p>
-        </el-collapse-item></el-collapse>
+        <section v-for="(q,index) in summary.questions" :key="q.id" class="question-result">
+          <h3>{{index+1}}. {{q.title}}</h3>
+          <p class="muted">{{q.type}} · 符合显示条件 {{q.eligible}} 人 · 应答范围（实际到达）{{q.reached}} 人 · 实际作答 {{q.answered}} 人 · 到达未答 {{q.reached-q.answered}} 人</p>
+          <p v-if="q.average!==null">平均分 <strong>{{q.average.toFixed(2)}}</strong></p>
+          <div v-for="option in q.distribution" :key="option.option" class="result-bar">
+            <span>{{option.option}}</span><el-progress :show-text="false" :percentage="percentage(option.count,q.answered)"/>
+            <span>{{option.count}} 人 · {{rate(option.count,q.answered)}}</span>
+          </div>
+          <section v-for="(cells,row) in q.matrix" :key="row" class="matrix-result"><h4>{{row}}</h4>
+            <div v-for="cell in cells" :key="cell.option" class="result-bar">
+              <span>{{cell.option}}</span><el-progress :show-text="false" :percentage="percentage(cell.count,cells.reduce((n,c)=>n+c.count,0))"/>
+              <span>{{cell.count}} 人 · {{rate(cell.count,cells.reduce((n,c)=>n+c.count,0))}}</span>
+            </div>
+          </section>
+          <template v-if="['单行文本','多行文本'].includes(q.type)">
+            <p>匿名文字反馈 {{q.answered}} 条</p>
+            <ul v-if="details" class="result-notes"><li v-for="(note,i) in notes.filter(n=>n.questionId===q.id)" :key="i">{{note.value}}</li></ul>
+          </template>
+        </section>
       </el-tab-pane>
       <el-tab-pane label="重点反馈" name="重点反馈">
         <p>至少涉及一项重点事项的匿名答卷 {{summary.focusedBallots}} 份。每份答卷只计一次。调查反馈供核查，不能据此认定违规事实。</p>

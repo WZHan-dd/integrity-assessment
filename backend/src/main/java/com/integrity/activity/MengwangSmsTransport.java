@@ -99,7 +99,7 @@ class MengwangSmsTransport implements MessageTransport {
         if(!extension.isBlank())fields.put("exno",extension);
         try {
             // Invitations with multiple identical recipients use send_batch.
-            var raw=post(envelope.verification()?single:batch,fields);
+            var raw=post(envelope.addresses().size()==1?single:batch,fields);
             JsonNode result=json.readTree(raw);
             String code=scalar(result.path("result"));
             if(!INTEGER.matcher(code).matches())return Outcome.unknown("SMS_RESPONSE_UNKNOWN");

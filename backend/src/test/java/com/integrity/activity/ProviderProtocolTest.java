@@ -39,6 +39,15 @@ class ProviderProtocolTest {
         assertThrows(com.integrity.web.ApiException.class,()->guard.authorize(sms,false,List.of("19960000001")));
         assertThrows(com.integrity.web.ApiException.class,()->guard.authorize(sms,true,List.of("19960000002")));
         assertThrows(com.integrity.web.ApiException.class,()->guard.authorize(sms,true,List.of("19960000001","19960000002")));
+
+        env.setActiveProfiles("local");
+        env.setProperty("integrity.sms.acceptance-invite-enabled","true");
+        env.setProperty("integrity.ballots.enabled","true");
+        env.setProperty("integrity.sms.test-recipients","19960000001,19960000002");
+        assertThrows(com.integrity.web.ApiException.class,()->guard.authorize(sms,false,List.of("19960000001","19960000002")));
+        env.setProperty("integrity.standalone.enabled","true");
+        assertDoesNotThrow(()->guard.authorize(sms,false,List.of("19960000001","19960000002")));
+        assertThrows(com.integrity.web.ApiException.class,()->guard.authorize(sms,false,List.of("19960000001","19960000003")));
     }
 
     @Test
@@ -92,6 +101,7 @@ class ProviderProtocolTest {
             assertTrue(requests.get(1).startsWith("/send_batch "));
             assertTrue(requests.get(1).contains("19960000001%2C19960000002"));
             assertEquals(DeliveryState.FAILED,adapter.send(envelope(List.of("19960000003"),false)).state());
+            assertTrue(requests.get(2).startsWith("/send_single "));
             assertEquals(DeliveryState.UNKNOWN,adapter.send(envelope(List.of("19960000004"),false)).state());
             assertEquals("SMS_CONTENT_TOO_LONG",adapter.send(new Envelope("0123456789abcdef0123456789abcdef",
                     List.of("19960000001"),"","测".repeat(1000),"",false)).reason());

@@ -76,7 +76,7 @@ test('模板替换只生成活动公共链接，失败记录按地址与暂时�
 })
 
 import {recognizeMaterial,validateRecognition,localRecognition} from '../src/recognition'
-import {activityGuide,trialKey} from '../src/activity-guide'
+import {activityGuide} from '../src/activity-guide'
 
 test('常见问卷原文识别评分、限选、追问，并保存无法归类的行',()=>{
   const raw='反腐倡廉调查\n根据合作经历回答。\n1、是否遇到问题？（单选、必填）\nA. 没有 B. 有\n若第1题选B，显示第2题。\n2、请说明（问答、必填）\n3、请评分（0–10分，选填）\n4、沟通方式（多选，最多选2项，选填）\nA. 邮件 B. 电话 C. 其他\n额外说明原文'
@@ -97,14 +97,16 @@ test('结构化校验拒绝重复题目 ID 和非法提供者返回',async()=>{
   assert.throws(()=>validateRecognition({...result,questions:[result.questions[0],result.questions[0]]}),/字段无效/)
   assert.throws(()=>validateRecognition({questions:[]}),/结构不完整/)
 })
-test('活动指引按数据、试答版本和严重问题更新',()=>{
+test('活动指引按真实发布条件更新，试答保持可选',()=>{
   const {s}=survey()
-  const a={...activity,people:[{name:'测试',phone:'19900000001',email:'',group:''}],trialKey:trialKey(s)}
+  const a={...activity,people:[{name:'测试',phone:'19900000001',email:'',group:''}]}
   assert.equal(activityGuide(a,s,[],0).recommendation.key,'publish')
-  assert.equal(activityGuide(a,{...s,version:2},[],0).recommendation.key,'trial')
+  assert.equal(activityGuide(a,{...s,version:2},[],0).recommendation.key,'publish')
   const invalid={...s,name:''}
   const blocked=activityGuide(a,invalid,[],0)
-  assert.equal(blocked.recommendation.key,'trial')
-  assert.match(blocked.recommendation.description,/必须修复/)
+  assert.equal(blocked.recommendation.key,'publish')
+  assert.match(blocked.recommendation.description,/缺少问卷标题/)
+  assert.ok(!blocked.tasks.some(task=>task.key==='trial'))
+  assert.match(activityGuide({...a,publishProblem:'系统暂不能接收正式答卷。'},s,[],0).recommendation.description,/暂不能接收正式答卷/)
   assert.equal(activityGuide({...a,published:true},s,[],0).recommendation.key,'send')
 })

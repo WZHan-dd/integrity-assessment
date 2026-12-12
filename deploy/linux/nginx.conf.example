@@ -16,8 +16,6 @@ server {
     satisfy all;
     allow 127.0.0.1;
     deny all;
-    auth_basic "Integrity operators";
-    auth_basic_user_file /etc/integrity/admin.htpasswd;
 
     location ^~ /internal/ { return 404; }
     location ^~ /public-api/ { return 404; }
@@ -25,7 +23,7 @@ server {
     location ^~ /admin-api/integrity/ {
         limit_req zone=integrity_admin burst=20 nodelay;
         proxy_set_header Host $host;
-        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Authorization "";
         proxy_set_header Origin $http_origin;
         proxy_pass http://127.0.0.1:4181;
     }
@@ -42,7 +40,7 @@ server {
     add_header Referrer-Policy "no-referrer" always;
     access_log off;
     root /opt/integrity/current/web;
-    client_max_body_size 8k;
+    client_max_body_size 320k;
 
     location ~ "^/public-api/integrity/activities/[0-9a-f-]{36}$" {
         limit_except GET { deny all; }
@@ -51,6 +49,13 @@ server {
     }
     location ~ "^/public-api/integrity/activities/[0-9a-f-]{36}/otp/(request|verify)$" {
         limit_except POST { deny all; }
+        limit_req zone=integrity_otp burst=3 nodelay;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Authorization "";
+        proxy_pass http://127.0.0.1:4181;
+    }
+    location ~ "^/public-api/integrity/activities/[0-9a-f-]{36}/ballot$" {
+        limit_except GET POST { deny all; }
         limit_req zone=integrity_otp burst=3 nodelay;
         proxy_set_header Authorization "";
         proxy_pass http://127.0.0.1:4181;

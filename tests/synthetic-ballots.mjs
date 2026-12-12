@@ -61,7 +61,7 @@ if(command==='run'){
     if(expired)sql("UPDATE activity_verification_challenge SET expires_at=CURRENT_TIMESTAMP(6) WHERE challenge_id='"+challengeId+"'")
     return challengeId
   }
-  assert.equal((await api('POST',pub+'/otp/request',{phone:'19960009999'},'')).status,422)
+  assert.equal((await api('POST',pub+'/otp/request',{phone:'19960009999'},'')).status,403)
   await new Promise(resolve=>setTimeout(resolve,600))
   const challenge=await issue('19960000001')
   assert.equal((await api('POST',pub+'/synthetic/qualify',{challengeId:challenge,code:'999999'},'')).status,422)

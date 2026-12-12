@@ -16,7 +16,7 @@
 
 ## 本工程能力和安全开关
 
-真实供应商适配器是梦网和 SMTP。默认发布制品不含本地 Mock 适配器或开发身份。启用真实短信、邮件分别使用 `INTEGRITY_SMS_MODE=mengwang` 和 `INTEGRITY_EMAIL_MODE=smtp`。两项默认关闭。即便启用真实通道，试发地址仍须在各自获批清单内，正式发送还需单独打开 `INTEGRITY_MESSAGES_FORMAL_ENABLED`。
+真实供应商适配器是梦网和 SMTP。默认发布制品不含本地 Mock 适配器或开发身份。启用真实短信、邮件分别使用 `INTEGRITY_SMS_MODE=mengwang` 和 `INTEGRITY_EMAIL_MODE=smtp`。两项默认关闭。即便启用真实通道，试发地址仍须在各自获批清单内，正式邀请须获批并启用业务层答卷接收及 `INTEGRITY_MESSAGES_FORMAL_ENABLED`。本机联调仍限授权号码试发，正式邀请保持关闭。
 
 SMTP 使用强制 STARTTLS 或隐式 TLS、证书名称校验和认证。每名收件人各一封，批次保留主题、原始纯文本及发送结果，发送时从文本生成转义的 HTML 备选正文。不把其他收件人放入同一邮件。SMTP 成功仅表示服务器受理，没有接入公司邮件退信或末端投递回执。Aicode 已有按管理员、会员发邮件的 RPC，是否支持本系统外部联系人及其模板权限应由平台确认。当前独立适配器不依赖该 RPC。
 

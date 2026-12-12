@@ -27,6 +27,8 @@ public class ActivityService {
     private final QuestionnaireValidation validator;
     private final boolean otpEnabled;
     private final boolean syntheticOnly;
+    private final boolean ballotEnabled;
+    private final boolean formalMessageEnabled;
     private final QuestionnaireService questionnaires;
 
     ActivityService(JdbcClient db, ObjectMapper json, QuestionnaireValidation validator, QuestionnaireService questionnaires,
@@ -37,12 +39,24 @@ public class ActivityService {
         this.validator = validator;
         this.questionnaires = questionnaires;
         this.otpEnabled = otpEnabled;
+        ballotEnabled = environment.getProperty("integrity.ballots.enabled",Boolean.class,false);
+        boolean canary = environment.getProperty("integrity.sms.local-canary",Boolean.class,false);
+        boolean roster = environment.getProperty("integrity.otp.roster-enabled",Boolean.class,false);
+        boolean local = environment.matchesProfiles("local");
+        if(ballotEnabled && (!otpEnabled || syntheticOnly
+                || !environment.getProperty("integrity.sms.mode","off").equals("mengwang")
+                || !(local && canary || !local && !canary && roster)))
+            throw new IllegalStateException("Business ballots require real SMS verification with an approved runtime mode");
+        formalMessageEnabled=ballotEnabled&&(local?MessageChannels.acceptanceInvitationsEnabled(environment)
+                :environment.getProperty("integrity.messages.formal-enabled",Boolean.class,false));
         this.syntheticOnly = syntheticOnly && Arrays.equals(environment.getActiveProfiles(),new String[]{"local"});
     }
 
     record Row(String id, String slug, String name, String state, int revision, String surveyId,
                Integer surveyVersion, int publication, JsonNode config, String tenant) {}
-    public record Person(String name, String phone, String email, String group) {}
+    public record Person(String name, String phone, String email, String group, String company, boolean verified, boolean completed) {
+        Person(String name,String phone,String email,String group) { this(name,phone,email,group,"",false,false); }
+    }
     record RowResult(int line, Person person, String error) {}
     record RosterImportRow(int line, Person person) {}
     record RosterImport(boolean replace, Integer revision, List<RosterImportRow> rows) {}
@@ -79,14 +93,24 @@ public class ActivityService {
     @Transactional(readOnly = true)
     public ObjectNode publicInfo(String slug) {
         Row r=publicRow(slug,false).orElseThrow(() -> new ApiException(404,"活动未公开或链接无效","slug"));
-        var info=json.createObjectNode().put("name",r.name()).put("status",state(r))
+        var info=json.createObjectNode().put("name",publicTitle(r)).put("status",state(r))
+                .put("organizer",r.config().path("organizer").asString())
+                .put("successMessage",r.config().path("successMessage").asString())
+                .put("description",r.config().path("description").asString())
                 .put("start",r.config().path("start").asString()).put("end",r.config().path("end").asString())
-                .put("submissionsEnabled",false);
+                .put("submissionsEnabled",acceptsBallots(r)&&state(r).equals("进行中"));
         if(otpEnabled&&(!syntheticOnly||r.config().path("syntheticLab").asBoolean())&&state(r).equals("进行中")) {
             info.put("verificationEnabled",true);
-            info.put("description",r.config().path("description").asString());
         }
         return info;
+    }
+
+    private String publicTitle(Row row){
+        String configured=row.config().path("publicTitle").asString();
+        if(!configured.isBlank())return configured;
+        return db.sql("SELECT questionnaire_snapshot->>'$.name' FROM activity_publication WHERE tenant_id=:tenant AND activity_id=:id AND publication_no=:publication")
+                .param("tenant",row.tenant()).param("id",row.id()).param("publication",row.publication())
+                .query(String.class).optional().filter(title->!title.isBlank()).orElse("调查问卷");
     }
 
     Optional<Row> publicRow(String slug,boolean lock){
@@ -168,6 +192,7 @@ public class ActivityService {
         if(publish){
             resolveSchedule(config);
             publishCheck(snapshot,config,people.size());
+            if(!syntheticOnly&&!ballotEnabled)throw answerIntakeUnavailable();
             if(syntheticOnly)config.put("syntheticLab",true);
         }
         if(old==null){
@@ -211,10 +236,15 @@ public class ActivityService {
         resolveSchedule(settings);
         publishCheck(questionnaire(user.tenant(),id,input.path("surveyVersion").asInt(),false),
                 settings,cleanRoster(input.path("people")).size());
+        if(!syntheticOnly&&!ballotEnabled)throw answerIntakeUnavailable();
     }
 
     private ObjectNode config(JsonNode input){
-        var config=json.createObjectNode().put("description",clean(input.path("description").asString(),8000,"activity-description"))
+        var config=json.createObjectNode()
+                .put("publicTitle",clean(input.path("publicTitle").asString(),200,"activity-public"))
+                .put("organizer",clean(input.path("organizer").asString(),160,"activity-public"))
+                .put("successMessage",clean(input.path("successMessage").asString(),500,"activity-public"))
+                .put("description",clean(input.path("description").asString(),8000,"activity-description"))
                 .put("start",clean(input.path("start").asString(),40,"activity-settings"))
                 .put("end",clean(input.path("end").asString(),40,"activity-settings"))
                 .put("otpMinutes",input.path("otpMinutes").asInt(5))
@@ -350,8 +380,8 @@ public class ActivityService {
     }
 
     List<Person> people(String tenant,String id){
-        return db.sql("SELECT name,phone,email,group_name FROM activity_recipient WHERE tenant_id=:tenant AND activity_id=:id ORDER BY phone")
-                .param("tenant",tenant).param("id",id).query((rs,i)->new Person(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4))).list();
+        return db.sql("SELECT name,phone,email,group_name,company,verified,completed FROM activity_recipient WHERE tenant_id=:tenant AND activity_id=:id ORDER BY phone")
+                .param("tenant",tenant).param("id",id).query((rs,i)->new Person(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getBoolean(6),rs.getBoolean(7))).list();
     }
 
     List<Person> export(Identity user,String id){
@@ -410,7 +440,7 @@ public class ActivityService {
         List<Person> result=new ArrayList<>();
         Set<String> seen=new HashSet<>();
         for(var node:input){
-            Person p=normalize(new Person(node.path("name").asString(),node.path("phone").asString(),node.path("email").asString(),node.path("group").asString()));
+            Person p=normalize(new Person(node.path("name").asString(),node.path("phone").asString(),node.path("email").asString(),node.path("group").asString(),node.path("company").asString(),false,false));
             String error=personError(p);
             if(!error.isEmpty()||!seen.add(p.phone()))throw invalid("activity-people","名单第 "+(result.size()+1)+" 行："+(error.isEmpty()?"手机号重复":error));
             result.add(p);
@@ -418,11 +448,12 @@ public class ActivityService {
         return result;
     }
 
-    private static Person normalize(Person p){return new Person(strip(p.name()),strip(p.phone()),strip(p.email()),strip(p.group()));}
+    private static Person normalize(Person p){return new Person(strip(p.name()),strip(p.phone()),strip(p.email()),strip(p.group()),strip(p.company()),false,false);}
     private static String personError(Person p){
         if(p.name().isBlank()||p.name().length()>120)return "姓名缺失或过长";
         if(!p.phone().matches(PHONE))return "手机号格式错误";
         if(p.email().length()>254||(!p.email().isEmpty()&&!p.email().matches(EMAIL)))return "邮箱格式错误";
+        if(p.company().length()>120)return "合作单位过长";
         return p.group().length()>120?"分组过长":"";
     }
 
@@ -433,8 +464,8 @@ public class ActivityService {
 
     private void insertRoster(String tenant,String id,List<Person> people){
         people.stream().map(Person::group).filter(group->!group.isEmpty()).distinct().forEach(group->ensureGroup(tenant,id,group));
-        for(Person p:people)db.sql("INSERT INTO activity_recipient (tenant_id,activity_id,phone,name,email,group_name) VALUES (:tenant,:id,:phone,:name,:email,:group)")
-                .param("tenant",tenant).param("id",id).param("phone",p.phone()).param("name",p.name()).param("email",p.email()).param("group",p.group()).update();
+        for(Person p:people)db.sql("INSERT INTO activity_recipient (tenant_id,activity_id,phone,name,email,group_name,company) VALUES (:tenant,:id,:phone,:name,:email,:group,:company)")
+                .param("tenant",tenant).param("id",id).param("phone",p.phone()).param("name",p.name()).param("email",p.email()).param("group",p.group()).param("company",p.company()).update();
     }
 
     private void revise(Identity user,String id){
@@ -465,6 +496,12 @@ public class ActivityService {
                 .put("status",state(row)).put("published",!row.state().equals("DRAFT"))
                 .put("archived",row.state().equals("ARCHIVED")).put("ended",state(row).equals("已结束"));
         out.set("allowed",json.valueToTree(allowed(user,row)));
+        boolean resultsAvailable=!row.config().path("syntheticLab").asBoolean()&&row.publication()>0&&!row.state().equals("DRAFT");
+        out.put("resultsAvailable",resultsAvailable);
+        if(resultsAvailable&&user.permissions().contains("integrity:results:summary"))
+            out.put("ballotCount",db.sql("""
+                    SELECT COUNT(*) FROM anonymous_ballot WHERE tenant_id=:tenant AND activity_id=:id AND publication_no=:publication
+                    """).param("tenant",row.tenant()).param("id",row.id()).param("publication",row.publication()).query(Long.class).single());
         Integer count=db.sql("SELECT COUNT(*) FROM activity_recipient WHERE tenant_id=:tenant AND activity_id=:id")
                 .param("tenant",user.tenant()).param("id",row.id()).query(Integer.class).single();
         out.put("peopleCount",count).put("hasFormalBatch",row.publication()>0&&formalBatch(user.tenant(),row.id()));
@@ -479,7 +516,7 @@ public class ActivityService {
             }else if(row.surveyId()!=null)snapshot=questionnaire(user.tenant(),row.surveyId(),row.surveyVersion(),false);
             if(snapshot!=null)out.set("snapshot",snapshot);
             String problem="";
-            if(row.state().equals("DRAFT"))try{var schedule=((ObjectNode)row.config()).deepCopy();resolveSchedule(schedule);publishCheck(snapshot,schedule,count);}catch(ApiException e){problem=e.getMessage();}
+            if(row.state().equals("DRAFT"))try{var schedule=((ObjectNode)row.config()).deepCopy();resolveSchedule(schedule);publishCheck(snapshot,schedule,count);if(!syntheticOnly&&!ballotEnabled)throw answerIntakeUnavailable();}catch(ApiException e){problem=e.getMessage();}
             out.put("publishProblem",problem).put("publication",row.publication());
         }
         return out;
@@ -511,8 +548,21 @@ public class ActivityService {
         boolean live=canSend(row), ended=state(row).equals("已结束");
         return Map.ofEntries(Map.entry("extend",write&&live),Map.entry("draft",write&&draft),Map.entry("remove",write&&draft),Map.entry("retract",write&&live&&!formalBatch(user.tenant(),row.id())&&!hasVerification(user.tenant(),row.id())),
                 Map.entry("end",write&&live),Map.entry("archive",write&&ended),Map.entry("restore",write&&row.state().equals("ARCHIVED")),
+                Map.entry("formalInvite",live&&canSendFormalInvitation(row)&&user.permissions().contains("integrity:message:send")),
                 Map.entry("send",live&&user.permissions().contains("integrity:message:send")),Map.entry("copy",write),
                 Map.entry("rosterEdit",draft&&user.permissions().contains("integrity:roster:write")),Map.entry("export",user.permissions().contains("integrity:roster:export")));
+    }
+
+    boolean canSendFormalInvitation(Row row) {
+        return formalMessageEnabled&&acceptsBallots(row) || syntheticOnly&&row.config().path("syntheticLab").asBoolean();
+    }
+
+    boolean acceptsBallots(Row row){
+        return ballotEnabled && !row.config().path("syntheticLab").asBoolean();
+    }
+
+    static ApiException answerIntakeUnavailable() {
+        return conflict("answer-intake","系统暂不能接收正式答卷。请保存活动草稿，待答卷接收开放后再发布和发送邀请。");
     }
 
     static boolean canSend(Row row){return row.state().equals("PUBLISHED")&&!state(row).equals("已结束");}

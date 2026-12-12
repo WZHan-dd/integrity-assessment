@@ -4,13 +4,13 @@ cd "$(dirname "$0")/.."
 config="${INTEGRITY_SMS_CANARY_CONFIG:-$PWD/.local/mengwang-canary.env}"
 [[ -f "$config" && ! -L "$config" && "$(stat -f '%Lp' "$config")" == 600 ]] || { echo '短信配置必须为本地普通文件，权限 600。' >&2; exit 1; }
 mode="${1:---check}"
-[[ "$mode" == --check || "$mode" == --start ]] || { echo '用法：bash scripts/sms-canary.sh --check | --start'; exit 2; }
+[[ "$mode" == --check || "$mode" == --start || "$mode" == --start-empty ]] || { echo '用法：bash scripts/sms-canary.sh --check | --start | --start-empty'; exit 2; }
 
 # Load the existing database and development identity, then read the private file as data.
 set -a
 source .local/runtime.env
 set +a
-for key in INTEGRITY_SMS_LIVE_ENABLED INTEGRITY_SMS_CANARY_INVITE_ENABLED INTEGRITY_SMS_USER INTEGRITY_SMS_PASSWORD INTEGRITY_SMS_SINGLE_URL INTEGRITY_SMS_BATCH_URL INTEGRITY_SMS_SIGNATURE INTEGRITY_SMS_TEST_RECIPIENTS INTEGRITY_SMS_ENCODING INTEGRITY_SMS_SERVICE INTEGRITY_SMS_EXTENSION INTEGRITY_OTP_TEMPLATE; do
+for key in INTEGRITY_SMS_LIVE_ENABLED INTEGRITY_SMS_CANARY_INVITE_ENABLED INTEGRITY_SMS_ACCEPTANCE_INVITE_ENABLED INTEGRITY_SMS_USER INTEGRITY_SMS_PASSWORD INTEGRITY_SMS_SINGLE_URL INTEGRITY_SMS_BATCH_URL INTEGRITY_SMS_SIGNATURE INTEGRITY_SMS_TEST_RECIPIENTS INTEGRITY_SMS_ENCODING INTEGRITY_SMS_SERVICE INTEGRITY_SMS_EXTENSION INTEGRITY_OTP_TEMPLATE; do
   unset "$key"
 done
 while IFS= read -r line || [[ -n "$line" ]]; do
@@ -19,7 +19,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   [[ "$line" == *=* ]] || { echo '短信配置含格式错误行。' >&2; exit 2; }
   key="${line%%=*}"
   case "$key" in
-    INTEGRITY_SMS_LIVE_ENABLED|INTEGRITY_SMS_CANARY_INVITE_ENABLED|INTEGRITY_SMS_USER|INTEGRITY_SMS_PASSWORD|INTEGRITY_SMS_SINGLE_URL|INTEGRITY_SMS_BATCH_URL|INTEGRITY_SMS_SIGNATURE|INTEGRITY_SMS_TEST_RECIPIENTS|INTEGRITY_SMS_ENCODING|INTEGRITY_SMS_SERVICE|INTEGRITY_SMS_EXTENSION|INTEGRITY_OTP_TEMPLATE)
+    INTEGRITY_SMS_LIVE_ENABLED|INTEGRITY_SMS_CANARY_INVITE_ENABLED|INTEGRITY_SMS_ACCEPTANCE_INVITE_ENABLED|INTEGRITY_SMS_USER|INTEGRITY_SMS_PASSWORD|INTEGRITY_SMS_SINGLE_URL|INTEGRITY_SMS_BATCH_URL|INTEGRITY_SMS_SIGNATURE|INTEGRITY_SMS_TEST_RECIPIENTS|INTEGRITY_SMS_ENCODING|INTEGRITY_SMS_SERVICE|INTEGRITY_SMS_EXTENSION|INTEGRITY_OTP_TEMPLATE)
       export "$key=${line#*=}" ;;
     *) echo '短信配置包含未知配置项。' >&2; exit 2 ;;
   esac
@@ -38,7 +38,8 @@ for(const [key,name] of [['INTEGRITY_SMS_SINGLE_URL','send_single'],['INTEGRITY_
   }catch{invalid.push(key)}
 }
 if(env.INTEGRITY_SMS_SIGNATURE&&!/^【[^【】\r\n]{1,30}】$/.test(env.INTEGRITY_SMS_SIGNATURE))invalid.push('INTEGRITY_SMS_SIGNATURE')
-if(env.INTEGRITY_SMS_TEST_RECIPIENTS&&!/^1[3-9][0-9]{9}$/.test(env.INTEGRITY_SMS_TEST_RECIPIENTS))invalid.push('INTEGRITY_SMS_TEST_RECIPIENTS')
+const phones=(env.INTEGRITY_SMS_TEST_RECIPIENTS??'').split(',').map(x=>x.trim())
+if(phones.length>20||new Set(phones).size!==phones.length||phones.some(x=>!/^1[3-9][0-9]{9}$/.test(x)))invalid.push('INTEGRITY_SMS_TEST_RECIPIENTS')
 if(env.INTEGRITY_OTP_TEMPLATE&&!/^[^{}]*\{code\}[^{}]*$/.test(env.INTEGRITY_OTP_TEMPLATE))invalid.push('INTEGRITY_OTP_TEMPLATE')
 if(!['UTF-8','GBK','GB18030'].includes(env.INTEGRITY_SMS_ENCODING??'UTF-8'))invalid.push('INTEGRITY_SMS_ENCODING')
 console.log('真实验证码联调开关 '+(env.INTEGRITY_SMS_LIVE_ENABLED==='true'?'已打开':'已关闭'))
@@ -60,6 +61,11 @@ export INTEGRITY_SMS_CANARY_INVITE_ENABLED="${INTEGRITY_SMS_CANARY_INVITE_ENABLE
 export VITE_SMS_CANARY=true
 export VITE_SMS_CANARY_INVITE_ENABLED="$INTEGRITY_SMS_CANARY_INVITE_ENABLED"
 export INTEGRITY_OTP_KEY="$(openssl rand -hex 32)" INTEGRITY_SMS_PULL_REPORTS=false
+export INTEGRITY_BALLOTS_ENABLED=true
+export INTEGRITY_STANDALONE_ENABLED=true INTEGRITY_STANDALONE_TENANT=local
+export INTEGRITY_STANDALONE_ORIGIN=http://127.0.0.1:4242 INTEGRITY_ADMIN_COOKIE_SECURE=false
+export INTEGRITY_STANDALONE_HTPASSWD="${INTEGRITY_STANDALONE_HTPASSWD:-$PWD/.local/admin.htpasswd}"
+[[ -f "$INTEGRITY_STANDALONE_HTPASSWD" ]] || { echo '请先按交接文档配置管理端账号。' >&2; exit 1; }
 export INTEGRITY_EMAIL_MODE=off INTEGRITY_MESSAGES_FORMAL_ENABLED=false
 # VerificationService uses the dispatcher's existing per-channel throttle.
 export INTEGRITY_MESSAGES_WORKER_ENABLED=true
@@ -88,32 +94,13 @@ for _ in {1..30}; do
   sleep 1
 done
 [[ "$ready" == true ]] || { echo '短信联调后端未启动，请核对配置及 4241 端口。' >&2; exit 1; }
-node --input-type=module - <<'JS'
-const base='http://127.0.0.1:4241/admin-api/integrity'
-async function call(path,data){
-  const config={headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.INTEGRITY_LOCAL_WRITER}}
-  if(data){config.method='POST';config.body=JSON.stringify(data)}
-  const response=await fetch(base+path,config)
-  if(!response.ok)throw Error('本地联调活动初始化失败，HTTP '+response.status)
-  return (await response.json()).data
-}
-await call('/sms-canary')
-const q=await call('/questionnaires',{name:'验证码联调测试问卷',description:'用于检验手机号及验证码核验',questions:[
-  {id:'question',type:'判断题',title:'测试问题',required:true,rows:[],options:[]}
-],rules:[]})
-const a=await call('/activities/publish',{name:'单条验证码真实联调',description:'仅限获准测试号码',
-  surveyId:q.id,surveyVersion:q.version,startMode:'immediate',durationHours:2,channels:['短信'],
-  people:[{name:'授权测试收件人',phone:process.env.INTEGRITY_SMS_TEST_RECIPIENTS,email:'',group:''}]})
-console.log('管理端活动详情 http://127.0.0.1:4242/?activity='+a.id)
-console.log('验证码测试页面 http://127.0.0.1:4242/s/'+a.slug)
-console.log('通道及最新脱敏反馈 http://127.0.0.1:4242/admin-api/integrity/sms-canary')
-console.log('初始化未发送短信。由获准操作者在 H5 获取验证码，或在已开启邀请试发时通过管理端单条试发。')
-JS
+printf '%s\n' '管理端 http://127.0.0.1:4242/' '此实例使用独立数据库。可通过管理端发布联调活动，验证码仅发送到获准号码。'
+
 (
   unset INTEGRITY_SMS_USER INTEGRITY_SMS_PASSWORD INTEGRITY_SMS_SINGLE_URL INTEGRITY_SMS_BATCH_URL
   unset INTEGRITY_SMS_SIGNATURE INTEGRITY_SMS_TEST_RECIPIENTS INTEGRITY_SMS_LIVE_ENABLED
   unset INTEGRITY_SMS_ENCODING INTEGRITY_SMS_SERVICE INTEGRITY_SMS_EXTENSION INTEGRITY_OTP_TEMPLATE
-  unset INTEGRITY_OTP_KEY INTEGRITY_DB_USER INTEGRITY_DB_PASSWORD INTEGRITY_DB_URL INTEGRITY_LOCAL_READER
+  unset INTEGRITY_OTP_KEY INTEGRITY_DB_USER INTEGRITY_DB_PASSWORD INTEGRITY_DB_URL INTEGRITY_LOCAL_READER INTEGRITY_LOCAL_WRITER INTEGRITY_STANDALONE_HTPASSWD
   exec ./node_modules/.bin/vite --host 127.0.0.1 --port "$INTEGRITY_WEB_PORT" --strictPort
 ) >"$runtime/web.log" 2>&1 &
 web_pid=$!

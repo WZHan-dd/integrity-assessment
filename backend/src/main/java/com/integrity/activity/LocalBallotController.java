@@ -21,7 +21,8 @@ class LocalBallotController {
     private static final String ADMIN="/admin-api/integrity/activities/{id}/synthetic-results";
     private final LocalBallots ballots;
 
-    LocalBallotController(LocalBallots ballots){this.ballots=ballots;}
+    private final BallotResults results;
+    LocalBallotController(LocalBallots ballots,BallotResults results){this.ballots=ballots;this.results=results;}
     record Schedule(int delay,int minutes) {}
     record Proof(String challengeId,String code) {}
     record Submission(String ticket,JsonNode answers) {}
@@ -68,28 +69,28 @@ class LocalBallotController {
 
     @GetMapping(ADMIN)
     @PreAuthorize("hasAuthority('integrity:results:summary')")
-    ResponseEntity<ApiResponse<LocalBallots.Summary>> summary(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
-        return privateResponse(ballots.summary(user,id.toString()));
+    ResponseEntity<ApiResponse<BallotResults.Summary>> summary(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
+        return privateResponse(results.summary(user,id.toString(),true));
     }
 
     @GetMapping(ADMIN+"/details")
     @PreAuthorize("hasAuthority('integrity:results:detail')")
-    ResponseEntity<ApiResponse<List<List<LocalBallots.DetailField>>>> details(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
-        return privateResponse(ballots.details(user,id.toString()));
+    ResponseEntity<ApiResponse<List<List<BallotResults.DetailField>>>> details(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
+        return privateResponse(results.details(user,id.toString(),true));
     }
 
     @GetMapping(ADMIN+"/export-report")
     @PreAuthorize("hasAuthority('integrity:results:summary') and hasAuthority('integrity:results:export')")
-    ResponseEntity<ApiResponse<LocalBallots.Report>> report(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
-        return privateResponse(ballots.report(user,id.toString()));
+    ResponseEntity<ApiResponse<BallotResults.Report>> report(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
+        return privateResponse(results.report(user,id.toString(),true));
     }
 
     @GetMapping(ADMIN+"/export")
     @PreAuthorize("hasAuthority('integrity:results:export')")
-    ResponseEntity<ApiResponse<List<List<LocalBallots.DetailField>>>> export(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
+    ResponseEntity<ApiResponse<List<List<BallotResults.DetailField>>>> export(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=synthetic-results.json")
-                .body(ApiResponse.ok(ballots.details(user,id.toString())));
+                .body(ApiResponse.ok(results.details(user,id.toString(),true)));
     }
 
     private static <T> ResponseEntity<ApiResponse<T>> privateResponse(T data) {

@@ -9,6 +9,7 @@ const successCaption=import.meta.env.DEV?'感谢参与。本次仅为合成数�
 const fixtureNotice=import.meta.env.DEV?'隔离测试问卷 · 请勿填写真实人员或业务信息':''
 const fixtureVerificationNotice=import.meta.env.DEV?'测试问卷，请使用测试手机号。':''
 const slug=location.pathname.split('/')[2]??''
+const ballotRoute='/public-api/integrity/activities/'+encodeURIComponent(slug)+'/ballot'
 const data=ref<Awaited<ReturnType<typeof activityApi.publicInfo>>>()
 const error=ref(''), notice=ref(''), phone=ref(''), code=ref(''), challenge=ref(''), busy=ref(false), verified=ref(false)
 const countdown=ref(0)
@@ -29,8 +30,17 @@ async function refreshStatus(){
     if(!data.value)error.value='活动未公开或链接无效。请联系调查发起方。'
   }
 }
+async function restoreBallot(){
+  const session=await callApi<{completed:boolean;survey?:Survey}>(ballotRoute)
+  submitted.value=session.completed
+  survey.value=session.survey?{...session.survey,name:data.value?.name||session.survey.name,description:data.value?.description??session.survey.description}:undefined
+}
 onMounted(()=>{
-  void refreshStatus()
+  void refreshStatus().then(async()=>{
+    if(data.value&&!synthetic.value){
+      try{await restoreBallot()}catch{/* New visitors authenticate on the same page. */}
+    }
+  })
   statusTimer=window.setInterval(()=>{if(!submitted.value)void refreshStatus()},4000)
 })
 onUnmounted(()=>{clearInterval(timer);clearInterval(statusTimer)})
@@ -68,39 +78,48 @@ async function verify(){
       return
     }
     const result=await activityApi.verifyCode(slug,challenge.value,code.value)
-    verified.value=result.verified
+    if(result.verified&&data.value?.submissionsEnabled){
+      await restoreBallot()
+      phone.value='';code.value='';challenge.value=''
+    }else verified.value=result.verified
     if(!result.verified)error.value='验证未通过。请核对验证码，或在冷却后重新获取。'
   }catch(e){error.value=(e as Error).message}
   finally{busy.value=false}
 }
 async function submit(answers:Record<string,Answer>){
-  if(!import.meta.env.DEV||busy.value||!ticket.value)return
+  if(busy.value||!survey.value)return
   busy.value=true;error.value='';serverIssue.value=undefined
   try{
-    await callApi(syntheticRoute+'submit','POST',{ticket:ticket.value,answers})
+    if(import.meta.env.DEV&&synthetic.value)await callApi(syntheticRoute+'submit','POST',{ticket:ticket.value,answers})
+    else await callApi(ballotRoute,'POST',{answers})
     ticket.value='';survey.value=undefined;submitted.value=true
   }catch(e){
     if(e instanceof QuestionnaireError&&e.field&&survey.value?.questions.some(q=>q.id===e.field))
       serverIssue.value={field:e.field,message:e.message}
-    else error.value=(e as Error).message+(e instanceof QuestionnaireError&&e.status===0?'。连接恢复后可留在此页重试。':'')
+    else if(!synthetic.value&&e instanceof QuestionnaireError&&e.field==='session'){
+      survey.value=undefined
+      error.value=e.message
+    }else error.value=(e as Error).message+(e instanceof QuestionnaireError&&e.status===0?'。连接恢复后可留在此页重试。':'')
   }
   finally{busy.value=false}
 }
 </script>
 <template>
 <main class="external">
-  <header class="external-brand"><span class="brand-mark">廉</span> 廉洁测评</header>
+
   <article class="panel external-panel">
-    <el-result v-if="localFixture&&submitted" icon="success" title="提交成功" :sub-title="successCaption"/>
-    <template v-else-if="localFixture&&survey">
-      <el-alert :title="fixtureNotice" type="warning" :closable="false"/>
+    <el-result v-if="submitted" icon="success" title="提交成功" :sub-title="synthetic?successCaption:data?.successMessage||'感谢参与本次调研。'"/>
+    <template v-else-if="survey">
+      <el-alert v-if="synthetic" :title="fixtureNotice" type="warning" :closable="false"/>
       <el-alert v-if="error" :title="error" type="error" role="alert" :closable="false"/>
       <el-alert v-if="closed||data?.status==='已结束'||data?.status==='已归档'" title="活动已结束，系统停止接收答卷。" type="warning" :closable="false"/>
-      <AnswerForm v-else :survey="survey" stable-ids :busy="busy" :server-issue="serverIssue" @submit="submit"/>
+      <p v-if="!synthetic&&data?.organizer" class="muted">{{data.organizer}}</p>
+      <p v-if="!synthetic" class="muted">请勿在答案中填写姓名、手机号或可识别身份的信息。</p>
+      <AnswerForm :survey="survey" stable-ids :busy="busy" :server-issue="serverIssue" @submit="submit"/>
     </template>
     <template v-else-if="data">
-      <h1>{{data.name}}</h1><el-tag>{{data.status}}</el-tag><p v-if="data.description">{{data.description}}</p>
-      <p class="muted spaced">开放时间 {{data.start.replace('T',' ')}} · 截止 {{data.end.replace('T',' ')}}（北京时间）</p>
+      <h1>{{data.name}}</h1><p v-if="data.organizer" class="muted">{{data.organizer}}</p><p v-if="data.description" class="survey-description">{{data.description}}</p>
+      <p class="muted spaced">截止时间 {{data.end.replace('T',' ')}}（北京时间）</p>
       <el-alert v-if="verified" title="手机号验证通过。本活动暂未开放答卷填写。" type="success" :closable="false"/>
       <template v-else-if="data.verificationEnabled">
         <el-alert class="spaced" type="info" :closable="false" :title="localFixture&&synthetic ? fixtureVerificationNotice : '请使用收到邀请时登记的手机号。'"/>

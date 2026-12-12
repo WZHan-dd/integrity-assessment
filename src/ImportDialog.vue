@@ -35,7 +35,7 @@ async function confirmImport(){
   <el-alert v-if="error" class="spaced" :title="error" type="error" :closable="false"/>
   <template v-if="rows.length"><p>可导入 {{valid.length}} 行，错误 {{rows.length-valid.length}} 行。</p>
     <el-checkbox v-model="onlyErrors" @change="page=1">只看错误行</el-checkbox><el-table :data="shown" max-height="320"><el-table-column prop="line" label="行号" width="70"/><el-table-column prop="person.name" label="姓名"/><el-table-column prop="person.phone" label="手机号"/><el-table-column prop="person.email" label="邮箱"/><el-table-column label="校验"><template #default="{row}"><el-tag :type="row.error?'danger':'success'">{{row.error||'通过'}}</el-tag></template></el-table-column></el-table><el-pagination v-model:current-page="page" :total="filtered.length" :page-size="20" layout="total, prev, pager, next"/>
-    <el-button v-if="valid.length!==rows.length" link type="primary" class="spaced" @click="workbook('名单错误行.xlsx',[[...headings,'校验错误'],...rows.filter(row=>row.error).map(row=>[row.person.name,row.person.phone,row.person.email,row.person.group,row.error])])">下载错误行</el-button>
+    <el-button v-if="valid.length!==rows.length" link type="primary" class="spaced" @click="workbook('名单错误行.xlsx',[[...headings,'校验错误'],...rows.filter(row=>row.error).map(row=>[row.person.name,row.person.phone,row.person.email,row.person.group,row.person.company??'',row.error])])">下载错误行</el-button>
   </template>
   <template #footer><el-button @click="emit('close')">取消</el-button><el-button type="primary" :loading="busy" :disabled="!valid.length" @click="confirmImport">确认导入有效行</el-button></template>
 </el-dialog>

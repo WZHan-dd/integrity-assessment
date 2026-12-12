@@ -1,5 +1,7 @@
 # 问卷真实业务切片
 
+> 历史记录，当前匿名作答及启用条件以 [业务层匿名设计](anonymous-design.md) 和 [运行交接](real-service-cutover.md) 为准。
+
 ## 运行
 
 首次在项目目录执行 `npm ci`，然后执行 `npm run dev:all`。启动器初始化或复用项目私有 MySQL、编译本地 Spring Boot 包，再启动前端和 API。

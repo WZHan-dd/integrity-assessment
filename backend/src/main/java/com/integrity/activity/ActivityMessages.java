@@ -128,6 +128,8 @@ public class ActivityMessages {
         var data=result.putArray("channels");
         for(var p:plans){
             var channel=channels.selected(CHANNEL_KEYS.get(p.channel()));
+            if(!p.addresses().isEmpty()&&channel.isPresent())
+                channels.authorize(channel.get(),false,p.addresses().stream().distinct().toList());
             data.addObject().put("channel",p.channel()).put("content",p.content()).put("eligible",p.addresses().stream().distinct().count())
                     .put("skipped",p.skipped()).put("transport",channel.map(MessageTransport::mode).orElse("OFF"));
         }
@@ -190,6 +192,7 @@ public class ActivityMessages {
             if(p.addresses().isEmpty())continue;
             var transport=channels.require(CHANNEL_KEYS.get(p.channel()));
             var recipients=p.addresses().stream().distinct().toList();
+            if(!test&&!activities.canSendFormalInvitation(a))throw answerIntakeUnavailable();
             channels.authorize(transport,test,recipients);
             String batch=insertBatch(user,id,request,transport.channel(),transport.mode(),subject,p.content());
             for(int i=0;i<recipients.size();i++)
@@ -211,6 +214,7 @@ public class ActivityMessages {
         var eligible=tasks(user,id,batch).stream().filter(task->task.state().equals("FAILED")&&!task.retried()).toList();
         if(eligible.isEmpty())throw conflict("batch","没有未重试的失败记录");
         boolean test=Set.of("TEST","TEST_R").contains(source.kind());
+        if(!test&&!activities.canSendFormalInvitation(a))throw answerIntakeUnavailable();
         channels.authorize(transport,test,eligible.stream().map(Task::address).toList());
         insertRequest(user,id,request,fingerprint,test?"TEST_R":"RETRY");
         String target=insertBatch(user,id,request,source.channel(),source.transport(),source.subject(),source.content());

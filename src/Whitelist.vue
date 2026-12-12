@@ -4,7 +4,7 @@ import {ElMessage,ElMessageBox} from 'element-plus'
 import type {GroupChange} from './activity-api'
 import {headings,workbook} from './files'
 import {emailPattern,phonePattern,type Contact} from './model'
-const props=defineProps<{people:Contact[];editable:boolean;canExport?:boolean; groupNames?:string[]}>()
+const props=defineProps<{people:Contact[];editable:boolean;canExport?:boolean;showCompletion?:boolean; groupNames?:string[]}>()
 const emit=defineEmits<{change:[Contact[]];import:[];export:[];group:[GroupChange]}>()
 const search=ref(''), group=ref(''), page=ref(1), original=ref(''), selected=ref<Contact[]>([]), adding=ref(false)
 const person=ref<Contact>({name:'',phone:'',email:'',group:''})
@@ -15,7 +15,7 @@ function move(){
   if(!selected.value.length)return
   emit('group',{action:'move',name:moveTo.value,phones:selected.value.map(p=>p.phone)})
 }
-const matches=computed(()=>props.people.filter(p=>(!group.value||(group.value==='__ungrouped__'?!p.group:p.group===group.value))&&[p.name,p.phone,p.email,p.group].some(v=>v.includes(search.value.trim()))))
+const matches=computed(()=>props.people.filter(p=>(!group.value||(group.value==='__ungrouped__'?!p.group:p.group===group.value))&&[p.name,p.phone,p.email,p.group,p.company??''].some(v=>v.includes(search.value.trim()))))
 const missingEmail=computed(()=>props.people.filter(person=>!emailPattern.test(person.email)).length)
 const shown=computed(()=>matches.value.slice((page.value-1)*20,page.value*20))
 function edit(p?:Contact){
@@ -56,14 +56,14 @@ async function remove(p?:Contact){
 
 <el-table :data="shown" row-key="phone" empty-text="没有符合条件的调研对象" @selection-change="(value:Contact[])=>selected=value">
   <el-table-column v-if="editable" type="selection" reserve-selection/>
-  <el-table-column prop="name" label="姓名"/><el-table-column prop="phone" label="手机号"/><el-table-column label="邮箱" min-width="160"><template #default="{row}">{{emailPattern.test(row.email)?row.email:'缺少有效邮箱'}}</template></el-table-column><el-table-column prop="group" label="分类"/>
+  <el-table-column prop="name" label="姓名"/><el-table-column prop="phone" label="手机号"/><el-table-column label="邮箱" min-width="160"><template #default="{row}">{{emailPattern.test(row.email)?row.email:'缺少有效邮箱'}}</template></el-table-column><el-table-column prop="group" label="分类"/><el-table-column prop="company" label="合作单位"/><el-table-column v-if="showCompletion" label="作答状态"><template #default="{row}">{{row.completed?'已完成':'未完成'}}</template></el-table-column>
   <el-table-column v-if="editable" label="操作" width="130"><template #default="{row}">
     <el-button link type="primary" @click="edit(row)">编辑</el-button><el-button link type="danger" @click="remove(row)">删除</el-button>
   </template></el-table-column>
 </el-table>
 <el-pagination v-model:current-page="page" :page-size="20" :total="matches.length" layout="total, prev, pager, next" class="spaced"/>
 <el-dialog v-model="adding" :title="original?'编辑调研对象':'手动新增调研对象'" width="min(450px,94vw)">
-  <el-form label-position="top"><el-form-item label="姓名"><el-input v-model.trim="person.name"/></el-form-item><el-form-item label="手机号"><el-input v-model.trim="person.phone"/></el-form-item><el-form-item label="邮箱"><el-input v-model.trim="person.email"/></el-form-item><el-form-item label="分类"><el-input v-model.trim="person.group"/></el-form-item></el-form>
+  <el-form label-position="top"><el-form-item label="姓名"><el-input v-model.trim="person.name"/></el-form-item><el-form-item label="手机号"><el-input v-model.trim="person.phone"/></el-form-item><el-form-item label="邮箱"><el-input v-model.trim="person.email"/></el-form-item><el-form-item label="合作单位"><el-input v-model.trim="person.company" maxlength="120"/></el-form-item><el-form-item label="分类"><el-input v-model.trim="person.group"/></el-form-item></el-form>
   <template #footer><el-button @click="adding=false">取消</el-button><el-button type="primary" @click="add">保存调研对象</el-button></template>
 </el-dialog>
 </template>

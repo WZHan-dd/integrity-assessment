@@ -27,10 +27,12 @@ class ApiSecurity {
     SecurityFilterChain api(HttpSecurity http, List<IdentityAdapter> adapters, ObjectMapper json) {
         return http.csrf(csrf -> csrf.disable())
                 .formLogin(form -> form.disable()).httpBasic(basic -> basic.disable())
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(rules -> rules.requestMatchers(org.springframework.http.HttpMethod.GET, "/internal/health/live", "/internal/health/ready", "/internal/health/delivery", "/public-api/integrity/activities/*", "/public-api/integrity/activities/*/synthetic/status", "/public-api/integrity/activities/*/synthetic/otp-state")
-                        .permitAll().requestMatchers(org.springframework.http.HttpMethod.POST, "/public-api/integrity/activities/*/otp/request", "/public-api/integrity/activities/*/otp/verify",
-                                "/public-api/integrity/activities/*/synthetic/qualify", "/public-api/integrity/activities/*/synthetic/submit")
+                // The password login creates a fresh session; API authentication must not rotate it per request.
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+                        .sessionFixation(fixation -> fixation.none()))
+                .authorizeHttpRequests(rules -> rules.requestMatchers(org.springframework.http.HttpMethod.GET, "/internal/health/live", "/internal/health/ready", "/internal/health/delivery", "/public-api/integrity/activities/*", "/public-api/integrity/activities/*/ballot", "/public-api/integrity/activities/*/synthetic/status", "/public-api/integrity/activities/*/synthetic/otp-state")
+                        .permitAll().requestMatchers(org.springframework.http.HttpMethod.POST, "/admin-api/integrity/auth/login", "/public-api/integrity/activities/*/otp/request", "/public-api/integrity/activities/*/otp/verify",
+                                "/public-api/integrity/activities/*/ballot", "/public-api/integrity/activities/*/synthetic/qualify", "/public-api/integrity/activities/*/synthetic/submit")
                         .permitAll().requestMatchers("/admin-api/integrity/**")
                         .authenticated().anyRequest().denyAll())
                 .exceptionHandling(errors -> errors

@@ -5,7 +5,7 @@ const ownOrigin='http://'+localHost
 const backend='http://127.0.0.1:'+(process.env.INTEGRITY_API_PORT??'4181')
 const api='/admin-api/integrity'
 export default defineConfig(({command})=>{
-  const token=command==='serve'?process.env.INTEGRITY_LOCAL_WRITER:undefined
+  const token=command==='serve'&&process.env.VITE_SMS_CANARY!=='true'&&process.env.INTEGRITY_STANDALONE_ENABLED!=='true'?process.env.INTEGRITY_LOCAL_WRITER:undefined
   if(token&&!/^[a-f0-9]{64}$/.test(token))throw Error('Invalid local development credential')
   return {
     plugins:[vue(),{

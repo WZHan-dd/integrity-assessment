@@ -13,7 +13,7 @@ export async function workbook(name:string, rows:string[][]) {
   book.addWorksheet('数据').addRows(rows)
   download(name,await book.xlsx.writeBuffer() as ArrayBuffer,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 }
-export const headings=['姓名','手机号','邮箱','分组']
+export const headings=['姓名','手机号','邮箱','分组','合作单位']
 export async function parse(file:File, existing:Contact[]) {
   if(file.size>5*1024*1024) throw Error('文件须小于 5 MB')
   const {default: ExcelJS}=await import('exceljs')
@@ -25,7 +25,8 @@ export async function parse(file:File, existing:Contact[]) {
     ['姓名','名字','联系人','联系人姓名','名称','name'],
     ['手机号','手机号码','手机','联系电话','联系方式','电话','移动电话','mobile','phone','phonenumber'],
     ['邮箱','电子邮箱','电子邮件','邮件','邮箱地址','email','e-mail'],
-    ['分组','部门','单位','所属分组','名单分类','分类','标签','合作方','合作单位','group','organization']
+    ['分组','部门','单位','所属分组','名单分类','分类','标签','group'],
+    ['合作方','合作单位','company','organization']
   ]
   const columns=aliases.map(names=>{
     let match=0
@@ -41,10 +42,10 @@ export async function parse(file:File, existing:Contact[]) {
   const rows:{line:number; person:Contact; error:string}[]=[]
   sheet.eachRow((row,line)=>{
     if(line===1) return
-    const [name,phone,email,group]=columns.map(column=>column?row.getCell(column).text.trim():'')
+    const [name,phone,email,group,company]=columns.map(column=>column?row.getCell(column).text.trim():'')
     const error=!name?'缺少姓名':!phonePattern.test(phone)?'手机号格式错误':email&&!emailPattern.test(email)?'邮箱格式错误':seen.has(phone)?'手机号重复':''
     if(!error) seen.add(phone)
-    rows.push({line,person:{name,phone,email,group},error})
+    rows.push({line,person:{name,phone,email,group,company},error})
   })
   return rows
 }

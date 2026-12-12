@@ -3,10 +3,10 @@ export const types = ['单选题','多选题','判断题','评分题','矩阵单
 export type Answer = string | number | string[] | Record<string,string>
 export interface Question { id:string; type:typeof types[number]; title:string; required:boolean; options:string[]; scoreMin?:number; scoreMax?:number; maxChoices?:number; exclusiveOptions?:string[]; focusOptions?:string[]; optionIds?:string[]; rows:string[]; source:string; equals:string; jump:string; jumpValue:string }
 export interface Survey { id:string; name:string; description:string; version:number; questions:Question[]; sourceMaterial?:{text:string; label:string; note?:string}; rules?:Rule[] }
-export interface Contact { name:string; phone:string; email:string; group:string }
-export interface Activity { id:string; name:string; description:string; surveyId:string; snapshot?:Survey; slug?:string; revision?:number; surveyVersion?:number; peopleCount?:number; publishProblem?:string; publication?:number; hasFormalBatch?:boolean; status?:ActivityStatus; allowed?:ActivityPermissions; snapshotHistory?:{survey:Survey; people:Contact[]; publishedAt:string}[]; people:Contact[]; start:string; end:string; channels:string[]; published:boolean; archived:boolean; ended?:boolean; otpMinutes?:number; trialKey?:string; wizardStep?:number; startMode?:'immediate'|'scheduled'; durationHours?:number; syntheticLab?:boolean; groups?:string[] }
+export interface Contact { name:string; phone:string; email:string; group:string; company?:string; verified?:boolean; completed?:boolean }
+export interface Activity { id:string; name:string; description:string; publicTitle?:string; organizer?:string; successMessage?:string; surveyId:string; snapshot?:Survey; slug?:string; revision?:number; surveyVersion?:number; peopleCount?:number; publishProblem?:string; publication?:number; hasFormalBatch?:boolean; status?:ActivityStatus; allowed?:ActivityPermissions; snapshotHistory?:{survey:Survey; people:Contact[]; publishedAt:string}[]; people:Contact[]; start:string; end:string; channels:string[]; published:boolean; archived:boolean; ended?:boolean; otpMinutes?:number; trialKey?:string; wizardStep?:number; startMode?:'immediate'|'scheduled'; durationHours?:number; syntheticLab?:boolean; resultsAvailable?:boolean; ballotCount?:number; groups?:string[] }
 export type ActivityStatus='草稿'|'未开始'|'进行中'|'已结束'|'已归档'
-export interface ActivityPermissions {draft:boolean;remove:boolean;retract:boolean;end:boolean;archive:boolean;restore:boolean;send:boolean;copy?:boolean;rosterEdit?:boolean;export?:boolean;extend?:boolean}
+export interface ActivityPermissions {draft:boolean;remove:boolean;retract:boolean;end:boolean;archive:boolean;restore:boolean;send:boolean;formalInvite?:boolean;copy?:boolean;rosterEdit?:boolean;export?:boolean;extend?:boolean}
 export interface Response { id:string; activityId:string; answers:Record<string,Answer> }
 export interface Delivery { id:string; activityId:string; channel:string; kind:string; total:number; failed:number; time:string; retryable?:number; status?:string; completed?:number; accepted?:number; pending?:number; unknown?:number; transport?:string; subject?:string; batch?:string; records?:RecipientDelivery[]; content?:string }
 export const uid = () => crypto.randomUUID()
@@ -19,8 +19,7 @@ export function status(activity:Activity):ActivityStatus {
   if(activity.archived) return '已归档'
   if(!activity.published) return '草稿'
   if(activity.ended) return '已结束'
-  if(Date.now()<new Date(activity.start).getTime()) return '未开始'
-  return Date.now()<new Date(activity.end).getTime()?'进行中':'已结束'
+  return '未开始'
 }
 
 export interface Condition { questionId:string; optionId:string; operator:'选择了'|'未选择' }

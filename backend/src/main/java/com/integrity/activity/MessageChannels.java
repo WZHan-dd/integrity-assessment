@@ -27,16 +27,27 @@ public class MessageChannels {
     void authorize(MessageTransport transport, boolean test, Collection<String> targets) {
         if (transport.mode().equals("MOCK")) return;
         if(settings.getProperty("integrity.sms.local-canary",Boolean.class,false)){
-            if(!test || !transport.channel().equals("SMS") || targets.size()!=1
-                    || !settings.getProperty("integrity.sms.canary-invite-enabled",Boolean.class,false)
-                    || targets.stream().anyMatch(address->!canary("SMS",address)))
-                throw new ApiException(403,"联调只允许向已授权号码试发单条短信，请检查邀请试发授权","channel");
+            boolean enabled=test?settings.getProperty("integrity.sms.canary-invite-enabled",Boolean.class,false)
+                    :acceptanceInvitationsEnabled(settings);
+            if(!enabled||!transport.channel().equals("SMS")||targets.isEmpty()||targets.size()>(test?1:20)
+                    ||targets.stream().anyMatch(address->!canary("SMS",address)))
+                throw new ApiException(403,test?"试发仅允许向已授权号码发送一条短信":"验收邀请仅允许发送给本次活动中已获授权的号码，请调整发送对象","channel");
             return;
         }
+        if (!test && !settings.getProperty("integrity.ballots.enabled",Boolean.class,false))
+            throw ActivityService.answerIntakeUnavailable();
         if (!test && !settings.getProperty("integrity.messages.formal-enabled", Boolean.class, false))
-            throw new ApiException(403, "真实正式群发开关未启用", "channel");
+            throw new ApiException(403, "正式短信发送尚未启用", "channel");
         if (test && targets.stream().anyMatch(address -> !canary(transport.channel(), address)))
             throw new ApiException(403, "测试地址不在此通道的批准名单", "test");
+    }
+
+    static boolean acceptanceInvitationsEnabled(Environment environment){
+        return environment.matchesProfiles("local")
+                && environment.getProperty("integrity.sms.local-canary",Boolean.class,false)
+                && environment.getProperty("integrity.sms.acceptance-invite-enabled",Boolean.class,false)
+                && environment.getProperty("integrity.standalone.enabled",Boolean.class,false)
+                && environment.getProperty("integrity.ballots.enabled",Boolean.class,false);
     }
 
     public boolean canary(String channel, String address) {

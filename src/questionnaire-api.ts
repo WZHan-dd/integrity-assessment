@@ -14,6 +14,8 @@ export async function callApi<T>(url:string,method='GET',body?:unknown):Promise<
     })
   }catch{throw new QuestionnaireError('业务服务连接失败，请检查后端后重试')}
   const result=await response.json().catch(()=>null)
+  if(response.status===401&&url.startsWith('/admin-api/integrity/')&&!url.includes('/auth/'))
+    window.dispatchEvent(new Event('integrity-auth-expired'))
   if(!response.ok||!result||result.code!==0){
     throw new QuestionnaireError(result?.msg||'业务服务未返回有效结果',result?.data?.field||'',response.status)
   }
