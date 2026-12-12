@@ -9,19 +9,27 @@ const data=ref<Awaited<ReturnType<typeof activityApi.publicInfo>>>()
 const error=ref(''), notice=ref(''), phone=ref(''), code=ref(''), challenge=ref(''), busy=ref(false), verified=ref(false)
 const countdown=ref(0)
 const serverIssue=ref<{field:string;message:string}>()
+const closed=ref(false)
 const synthetic=ref(false), ticket=ref(''), survey=ref<Survey>(), submitted=ref(false)
 const syntheticRoute=import.meta.env.DEV?'/public-api/integrity/activities/'+encodeURIComponent(slug)+'/synthetic/':''
 let timer:number|undefined
 const valid= computed(()=>/^1[3-9]\d{9}$/.test(phone.value))
-onMounted(async()=>{
+let statusTimer:number|undefined
+async function refreshStatus(){
   try{
     data.value=await activityApi.publicInfo(slug)
-    if(import.meta.env.DEV&&data.value.verificationEnabled)
-      synthetic.value=(await callApi<{available:boolean}>(syntheticRoute+'status').catch(()=>null))?.available??false
+    if(import.meta.env.DEV)
+      synthetic.value=data.value.verificationEnabled===true&&(await callApi<{available:boolean}>(syntheticRoute+'status').catch(()=>null))?.available===true
+  }catch(e){
+    if(e instanceof QuestionnaireError&&e.status===404){closed.value=true;data.value=undefined;synthetic.value=false}
+    if(!data.value)error.value='活动未公开或链接无效。请联系调查发起方。'
   }
-  catch{error.value='活动未公开或链接无效。请联系调查发起方。'}
+}
+onMounted(()=>{
+  void refreshStatus()
+  statusTimer=window.setInterval(()=>{if(!submitted.value)void refreshStatus()},4000)
 })
-onUnmounted(()=>clearInterval(timer))
+onUnmounted(()=>{clearInterval(timer);clearInterval(statusTimer)})
 async function requestCode(){
   if(!valid.value||busy.value||countdown.value>0)return
   busy.value=true;error.value='';notice.value=''
@@ -72,7 +80,8 @@ async function submit(answers:Record<string,Answer>){
     <template v-else-if="survey">
       <el-alert title="隔离测试问卷 · 请勿填写真实人员或业务信息" type="warning" :closable="false"/>
       <el-alert v-if="error" :title="error" type="error" role="alert" :closable="false"/>
-      <AnswerForm :survey="survey" stable-ids :busy="busy" :server-issue="serverIssue" @submit="submit"/>
+      <el-alert v-if="closed||data?.status==='已结束'||data?.status==='已归档'" title="活动已结束，系统停止接收答卷。" type="warning" :closable="false"/>
+      <AnswerForm v-else :survey="survey" stable-ids :busy="busy" :server-issue="serverIssue" @submit="submit"/>
     </template>
     <template v-else-if="data">
       <h1>{{data.name}}</h1><el-tag>{{data.status}}</el-tag><p v-if="data.description">{{data.description}}</p>
@@ -88,7 +97,7 @@ async function submit(answers:Record<string,Answer>){
           <el-button type="primary" class="full" native-type="submit" :loading="busy" :disabled="!challenge||code.length!==6">核验验证码</el-button>
         </el-form>
       </template>
-      <el-alert v-else class="spaced" type="info" :closable="false" title="此入口仅展示活动状态，正式作答尚未开放。"/>
+      <el-alert v-else class="spaced" type="info" :closable="false" :title="data.status==='未开始'?'调查尚未开始，请于开放时间返回。':data.status==='已结束'||data.status==='已归档'?'调查已结束，停止接收答卷。':'正式作答尚未开放。如需验收，请使用发起人提供的全流程测试链接。'"/>
     </template>
     <el-alert v-else-if="error" type="warning" :title="error" :closable="false"/>
     <p v-else class="muted">正在查询活动状态…</p>

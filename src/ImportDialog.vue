@@ -24,7 +24,7 @@ async function parseFile(file:File){
   try{const parsed=await parse(file,replace.value?[]:props.existing);rows.value=props.serverPreview?(await activityApi.previewRoster(props.activityId,parsed,replace.value)).map((row,i)=>!props.activityId&&parsed[i]?.error?{...row,error:parsed[i].error}:row):parsed;if(!rows.value.length)error.value='模板中没有数据行'}catch(e){error.value=(e as Error).message||'无法解析 Excel 文件'}finally{busy.value=false}
 }
 async function confirmImport(){
-  if(replace.value)try{await ElMessageBox.confirm('以 '+valid.value.length+' 条有效记录覆盖当前活动草稿名单？','确认覆盖名单',{confirmButtonText:'覆盖名单',cancelButtonText:'取消'})}catch{return}
+  if(replace.value)try{await ElMessageBox.confirm('以 '+valid.value.length+' 条有效记录覆盖当前活动草稿名单？','确认覆盖调研对象名单',{confirmButtonText:'覆盖名单',cancelButtonText:'取消'})}catch{return}
   emit('import',valid.value.map(row=>row.person),replace.value,rows.value)
 }
 </script>

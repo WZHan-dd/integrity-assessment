@@ -41,6 +41,25 @@ class LocalBallotController {
         return privateResponse(null);
     }
 
+    @PostMapping(ADMIN+"/run")
+    @PreAuthorize("hasAuthority('integrity:activity:write') and hasAuthority('integrity:roster:write')")
+    ResponseEntity<ApiResponse<JsonNode>> run(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
+        return privateResponse(ballots.createTest(user,id.toString()));
+    }
+
+    @GetMapping(ADMIN+"/inbox")
+    @PreAuthorize("hasAuthority('integrity:roster:write')")
+    ResponseEntity<ApiResponse<List<LocalMockInbox.Message>>> inbox(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
+        return privateResponse(ballots.messages(user,id.toString()));
+    }
+
+    @DeleteMapping(ADMIN+"/fixture")
+    @PreAuthorize("hasAuthority('integrity:activity:write') and hasAuthority('integrity:results:detail')")
+    ResponseEntity<ApiResponse<Void>> clear(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
+        ballots.clear(user,id.toString());
+        return privateResponse(null);
+    }
+
     @GetMapping(ADMIN)
     @PreAuthorize("hasAuthority('integrity:results:summary')")
     ResponseEntity<ApiResponse<LocalBallots.Summary>> summary(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {

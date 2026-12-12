@@ -26,15 +26,18 @@ public class ActivityService {
     private final ObjectMapper json;
     private final QuestionnaireValidation validator;
     private final boolean otpEnabled;
+    private final boolean syntheticOnly;
     private final QuestionnaireService questionnaires;
 
     ActivityService(JdbcClient db, ObjectMapper json, QuestionnaireValidation validator, QuestionnaireService questionnaires,
-                    @Value("${integrity.otp.enabled:false}") boolean otpEnabled) {
+                    @Value("${integrity.otp.enabled:false}") boolean otpEnabled,
+                    @Value("${integrity.synthetic-ballots.enabled:false}") boolean syntheticOnly) {
         this.db = db;
         this.json = json;
         this.validator = validator;
         this.questionnaires = questionnaires;
         this.otpEnabled = otpEnabled;
+        this.syntheticOnly = syntheticOnly;
     }
 
     record Row(String id, String slug, String name, String state, int revision, String surveyId,
@@ -77,7 +80,7 @@ public class ActivityService {
         var info=json.createObjectNode().put("name",r.name()).put("status",state(r))
                 .put("start",r.config().path("start").asString()).put("end",r.config().path("end").asString())
                 .put("submissionsEnabled",false);
-        if(otpEnabled&&state(r).equals("进行中")) {
+        if(otpEnabled&&(!syntheticOnly||r.config().path("syntheticLab").asBoolean())&&state(r).equals("进行中")) {
             info.put("verificationEnabled",true);
             info.put("description",r.config().path("description").asString());
         }
@@ -233,6 +236,7 @@ public class ActivityService {
         if(action.equals("copy")){
             ObjectNode data=((ObjectNode)row.config()).deepCopy();
             data.remove("editableSurvey");
+            data.remove("syntheticLab");
             data.put("wizardStep",0);
             data.put("name",row.name().substring(0,Math.min(row.name().length(),190))+"（副本）");
             data.put("start",now().truncatedTo(ChronoUnit.MINUTES).toString());
@@ -254,6 +258,22 @@ public class ActivityService {
                 .param("state",next).param("tenant",user.tenant()).param("id",id).update();
         audit(user,id,action.toUpperCase(Locale.ROOT),"活动状态 "+row.state()+" → "+next);
         return next.equals("DELETED")?null:get(user,id);
+    }
+
+    @Transactional
+    ObjectNode extend(Identity user,String id,JsonNode input){
+        Row row=find(user.tenant(),id,true);
+        if(!row.state().equals("PUBLISHED")||state(row).equals("已结束"))
+            throw conflict("state","仅未开始或进行中的活动可以延期");
+        if(input.path("revision").asInt(-1)!=row.revision())throw conflict("revision","活动已更新，请刷新后重试");
+        var previous=date(row.config(),"end");
+        var deadline=date(input,"end");
+        if(deadline==null||!deadline.isAfter(previous))throw invalid("end","新截止时间须晚于当前截止时间");
+        var config=((ObjectNode)row.config()).deepCopy().put("end",deadline.toString());
+        db.sql("UPDATE assessment_activity SET configuration=:config,revision=revision+1 WHERE tenant_id=:tenant AND id=:id")
+                .param("config",config.toString()).param("tenant",user.tenant()).param("id",id).update();
+        audit(user,id,"EXTEND","截止时间（北京时间） "+previous+" → "+deadline);
+        return get(user,id);
     }
 
     List<Person> people(String tenant,String id){
@@ -414,10 +434,10 @@ public class ActivityService {
     private Map<String,Boolean> allowed(Identity user,Row row){
         boolean write=user.permissions().contains("integrity:activity:write"), draft=row.state().equals("DRAFT");
         boolean live=canSend(row), ended=state(row).equals("已结束");
-        return Map.of("draft",write&&draft,"remove",write&&draft,"retract",write&&live&&!formalBatch(user.tenant(),row.id())&&!hasVerification(user.tenant(),row.id()),
-                "end",write&&live,"archive",write&&ended,"restore",write&&row.state().equals("ARCHIVED"),
-                "send",live&&user.permissions().contains("integrity:message:send"),"copy",write,
-                "rosterEdit",draft&&user.permissions().contains("integrity:roster:write"),"export",user.permissions().contains("integrity:roster:export"));
+        return Map.ofEntries(Map.entry("extend",write&&live),Map.entry("draft",write&&draft),Map.entry("remove",write&&draft),Map.entry("retract",write&&live&&!formalBatch(user.tenant(),row.id())&&!hasVerification(user.tenant(),row.id())),
+                Map.entry("end",write&&live),Map.entry("archive",write&&ended),Map.entry("restore",write&&row.state().equals("ARCHIVED")),
+                Map.entry("send",live&&user.permissions().contains("integrity:message:send")),Map.entry("copy",write),
+                Map.entry("rosterEdit",draft&&user.permissions().contains("integrity:roster:write")),Map.entry("export",user.permissions().contains("integrity:roster:export")));
     }
 
     static boolean canSend(Row row){return row.state().equals("PUBLISHED")&&!state(row).equals("已结束");}

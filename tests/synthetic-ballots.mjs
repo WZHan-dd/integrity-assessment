@@ -16,7 +16,6 @@ async function good(method,path,body,identity){
 }
 const date=m=>new Date(Date.now()+(480+m)*60000).toISOString().slice(0,16)
 const wait=async fn=>{for(let i=0;i<50;i++){const found=await fn();if(found)return found;await new Promise(r=>setTimeout(r,200))}throw Error('等待测试状态超时')}
-const challengeSql=activity=> "SELECT challenge_id FROM activity_verification_challenge WHERE activity_id='"+activity+"' AND state='ACTIVE' ORDER BY sent_at DESC LIMIT 1"
 function stamp(challenge){
   assert.match(challenge,/^[0-9a-f-]{36}$/)
   const digest=createHmac('sha256',Buffer.from(env.INTEGRITY_OTP_KEY,'hex')).update('OTP\n'+challenge+'\n123456').digest('hex')
@@ -45,6 +44,7 @@ if(command==='run'){
   const people=Array.from({length:20},(_,i)=>({line:i+2,person:{name:'合成对象 '+(i+1),phone:String(19960000001+i),email:'fixture'+i+'@example.invalid',group:''}}))
   const imported=await good('POST',ar+'/'+draft.id+'/roster/import',{replace:false,rows:people,revision:draft.revision})
   const a=await good('POST',ar+'/'+draft.id+'/publish',{...setup,revision:imported.revision,people:people.map(x=>x.person)})
+  sql("UPDATE assessment_activity SET configuration=JSON_SET(configuration,'$.syntheticLab',true) WHERE id='"+a.id+"'")
   const [pub,result]=paths(a)
   assert.equal((await good('GET',pub,undefined,'')).submissionsEnabled,false)
   const invites=await good('POST',ar+'/'+a.id+'/messages',{requestId:randomUUID(),channels:['短信','邮件'],scope:'ALL',testOnly:false,
@@ -116,11 +116,7 @@ if(command==='run'){
     assert.match(JSON.stringify(await good('GET',result+'/export')),/合成建议/)
     console.log('服务重启后，统计与导出仍包含合成答卷')
   }else if(command==='browser'){
-    console.log('作答入口 http://127.0.0.1:'+env.INTEGRITY_WEB_PORT+'/s/'+a.slug)
-    console.log('管理端 http://127.0.0.1:'+env.INTEGRITY_WEB_PORT+'/。浏览器使用 19960000002 获取验证码后，在此终端输入 code 注入合成验证码 123456。')
-  }else if(command==='code'){
-    const challenge=await wait(()=>sql(challengeSql(a.id)))
-    stamp(challenge)
-    console.log('合成验证码已就绪：123456')
+    console.log('管理端 http://127.0.0.1:'+env.INTEGRITY_WEB_PORT+'/')
+    console.log('从任一已保存问卷的活动进入「全流程测试」，生成独立活动，通过 Mock 收件箱取码。')
   }
 }

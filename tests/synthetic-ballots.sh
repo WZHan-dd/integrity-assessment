@@ -12,6 +12,7 @@ source .local/runtime.env
 set +a
 export INTEGRITY_DB_URL="jdbc:mysql://127.0.0.1:43306/$INTEGRITY_TEST_DB" INTEGRITY_API_PORT="${INTEGRITY_BALLOT_API_PORT:-4191}" INTEGRITY_WEB_PORT="${INTEGRITY_BALLOT_WEB_PORT:-4192}"
 export INTEGRITY_OTP_ENABLED=true INTEGRITY_OTP_KEY="$(openssl rand -hex 32)" INTEGRITY_SMS_TEST_RECIPIENTS=19960000001,19960000002,19960000003
+export INTEGRITY_PUBLIC_ORIGIN="http://127.0.0.1:$INTEGRITY_WEB_PORT"
 export INTEGRITY_SMS_MODE=mock INTEGRITY_EMAIL_MODE=mock VITE_SYNTHETIC_BALLOTS=true
 built=backend/target-local/integrity-service-local-dev-0.1.0-SNAPSHOT.jar
 pid='' web=''
@@ -53,8 +54,8 @@ if [[ "${1:-}" == --browser ]]; then
     sleep 1
   done
   node tests/synthetic-ballots.mjs browser
-  # Fixture helper only exists in this shell and stamps a synthetic code after a real mock OTP request.
+  printf '保持此进程运行。输入 restart 可重启测试后端并保留隔离库，Ctrl+C 退出并清理库。\n'
   while IFS= read -r command; do
-    [[ "$command" == code ]] && node tests/synthetic-ballots.mjs code
+    if [[ "$command" == restart ]]; then stop; start; fi
   done
 fi

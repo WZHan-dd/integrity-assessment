@@ -13,12 +13,13 @@ import type {Template} from './messages'
 import PublicActivity from './PublicActivity.vue'
 import AnswerForm from './AnswerForm.vue'
 import SyntheticResults from './SyntheticResults.vue'
+import TestRun from './TestRun.vue'
 import ImportDialog from './ImportDialog.vue'
 import {clone,status,uid,question,phonePattern,emailPattern,type Activity,type Survey,type Contact,type ActivityPermissions,type Delivery} from './model'
 import {read,write,createActivity} from './mock'
 import {activityApi,type ImportRow,type Operation} from './activity-api'
 import {workbook} from './files'
-import {QuestionnaireError,questionnaireApi} from './questionnaire-api'
+import {callApi,QuestionnaireError,questionnaireApi} from './questionnaire-api'
 
 const localDemo=import.meta.env.DEV
 const syntheticLab=import.meta.env.VITE_SYNTHETIC_BALLOTS==='true'
@@ -27,7 +28,7 @@ const surveys=ref<Survey[]>([]), surveyLoading=ref(false), surveyError=ref(''), 
 const serverIssue=ref<{field:string;message:string}>()
 const db=ref(read())
 const refresh=()=>{db.value=read()}
-let updateTimer:number|undefined
+let updateTimer:number|undefined, statusTimer:number|undefined
 onMounted(()=>{
   if(external)return
   if(localDemo)window.addEventListener('storage',refresh)
@@ -35,11 +36,16 @@ onMounted(()=>{
   window.addEventListener('beforeunload',warnUnsaved)
   const id=new URLSearchParams(location.search).get('draft')
   if(id)void resumeDraft(id)
+  else{
+    const activityId=new URLSearchParams(location.search).get('activity')
+    if(activityId)void activityApi.get(activityId).then(a=>showDetail(a,a.syntheticLab?'全流程测试':'活动概览')).catch(e=>ElMessage.error(e.message))
+  }
+  statusTimer=window.setInterval(()=>void refreshActivityStatus(),5000)
   updateTimer=window.setInterval(()=>{
     if(detailId.value&&tab.value==='消息发送'&&deliveries.value.some(d=>d.status==='模拟处理中'||(d.pending??0)>0))void loadBatches(detailId.value,true)
   },1200)
 })
-onUnmounted(()=>{window.removeEventListener('storage',refresh);clearInterval(updateTimer);window.removeEventListener('beforeunload',warnUnsaved)})
+onUnmounted(()=>{window.removeEventListener('storage',refresh);clearInterval(updateTimer);clearInterval(statusTimer);window.removeEventListener('beforeunload',warnUnsaved)})
 const pages=[{label:'工作台',icon:House},{label:'测评活动',icon:List},{label:'问卷库',icon:Document},{label:'联系人库',icon:User},{label:'消息模板',icon:ChatDotRound}]
 const page=ref('工作台'), search=ref(''), filter=ref(''), detailId=ref(''), tab=ref('活动概览')
 const draft=ref<Activity>(), step=ref(0), error=ref(''), editing=ref<Survey>(), returnToWizard=ref(false)
@@ -70,8 +76,34 @@ const currentSurvey=computed(()=>{
   return [...(a.snapshot?[a.snapshot]:[]),...surveyOptions.value].find(s=>s.id===a.surveyId&&s.version===a.surveyVersion)
 })
 const detailSurvey=computed(()=>detail.value?.snapshot)
-const guide=computed(()=>detail.value?activityGuide(detail.value,detailSurvey.value,deliveries.value,0):undefined)
-const tabs=['活动概览','调查问卷','调查对象','消息发送','测评结果']
+const recovered=ref(0), deadline=ref(''), editingDeadline=ref(false), deadlineBusy=ref(false)
+const guide=computed(()=>detail.value?activityGuide(detail.value,detailSurvey.value,deliveries.value,recovered.value):undefined)
+async function refreshActivityStatus(){
+  if(draft.value||editing.value||wizardWriting.value)return
+  const a=detail.value
+  if(a&&a.published){
+    try{
+      const current=await activityApi.get(a.id)
+      if(detailId.value!==a.id)return
+      detail.value=current
+      if(localDemo&&syntheticLab&&current.syntheticLab){
+        const result=await callApi<{submitted:number}>('/admin-api/integrity/activities/'+a.id+'/synthetic-results')
+        if(detailId.value===a.id)recovered.value=result.submitted
+      }
+    }catch{ /* retain the last confirmed server state during a transient failure */ }
+  }else if(page.value==='测评活动'&&!detailId.value||page.value==='工作台'){
+    await loadActivities()
+  }
+}
+async function applyDeadline(){
+  const a=detail.value
+  if(!a||deadlineBusy.value)return
+  deadlineBusy.value=true
+  try{detail.value=await activityApi.extend(a,deadline.value);editingDeadline.value=false;ElMessage.success('截止时间已延长')}
+  catch(e){ElMessage.error((e as Error).message)}
+  finally{deadlineBusy.value=false}
+}
+const tabs=['活动概览','调查问卷','调研对象','消息发送','测评结果',...(localDemo&&syntheticLab?['全流程测试']:[])]
 const link=(a:Activity)=>'/s/'+a.slug
 const label=(a:Activity)=>({草稿:'info',未开始:'warning',进行中:'success',已结束:'info',已归档:'info'} as const)[status(a)]
 const totalPeople=(a:Activity)=>a.peopleCount??a.people.length
@@ -126,13 +158,13 @@ function go(name:string){
   if(name==='工作台')void loadActivities()
 }
 async function showDetail(a:Activity,section='活动概览'){
-  go('测评活动');detailId.value=a.id;tab.value=section;deliveries.value=[];detailLoading.value=true
+  go('测评活动');detailId.value=a.id;setDraftUrl(undefined,a.id);tab.value=section;deliveries.value=[];recovered.value=0;detailLoading.value=true
   try{
     const found=await activityApi.get(a.id)
     if(detailId.value!==a.id)return
     detail.value=found
     if(found.published&&found.allowed?.send)void loadTemplates()
-    if(found.published)void loadBatches(a.id,true)
+    if(found.published){void loadBatches(a.id,true);if(found.syntheticLab)void refreshActivityStatus()}
   }catch(e){if(detailId.value===a.id){go('测评活动');ElMessage.error((e as Error).message)}}
   finally{if(detailId.value===a.id)detailLoading.value=false}
 }
@@ -148,10 +180,12 @@ const draftStatus=ref(''), draftFailure=ref(''), wizardWriting=ref(false), edito
 let draftTimer:number|undefined
 let lastSaved=''
 let inFlight:Promise<boolean>|undefined
-function setDraftUrl(id?:string){
+function setDraftUrl(id?:string,activityId?:string){
   const url=new URL(location.href)
   if(id)url.searchParams.set('draft',id)
   else url.searchParams.delete('draft')
+  if(activityId)url.searchParams.set('activity',activityId)
+  else url.searchParams.delete('activity')
   history.replaceState(null,'',url)
 }
 function draftFields(a:Activity){
@@ -227,7 +261,7 @@ function openArchive(){go('测评活动');filter.value='已归档'}
 async function copyActivity(a:Activity){
   try{
     const copy=await activityApi.command(a.id,'copy')
-    if(copy){await start(copy);ElMessage.success('已复制为独立草稿，请重新确认调查对象')}
+    if(copy){await start(copy);ElMessage.success('已复制为独立草稿，请重新确认调研对象')}
   }catch(e){ElMessage.error((e as Error).message)}
 }
 async function lifecycle(a:Activity,action:'remove'|'retract'|'end'|'archive'|'restore'){
@@ -256,7 +290,7 @@ async function saveActivity(publish=false){
   finally{savingActivity.value=false}
 }
 function displayActivityError(e:QuestionnaireError){
-  const byField:Record<string,number>={'activity-name':0,'activity-description':0,'activity-survey':1,'activity-people':2,'activity-settings':3}
+  const byField:Record<string,number>={'activity-name':0,'activity-description':0,'activity-survey':1,'activity-people':2,'activity-settings':0}
   if(e.field in byField)step.value=byField[e.field]
   else if(e.field.startsWith('questions.')||e.field.startsWith('rules.'))step.value=1
   error.value=e.message
@@ -265,8 +299,9 @@ async function next(){
   error.value=''
   if(!draft.value)return
   if(step.value===0&&!draft.value.name.trim()){error.value='请填写活动名称';return}
+  if(step.value===0&&(!draft.value.start||!draft.value.end||draft.value.start>=draft.value.end)){error.value='开始时间必须早于截止时间';return}
   if(step.value===1&&!currentSurvey.value){error.value='请选择或创建问卷';return}
-  if(step.value===2&&!draft.value.people.length){error.value='请添加调查对象';return}
+  if(step.value===2&&!draft.value.people.length){error.value='请添加调研对象';return}
   step.value++
   await flushDraft()
 }
@@ -386,11 +421,20 @@ async function advanceAfterTrial(){
   if(draft.value){if(step.value<3)step.value=3;return}
   if(detail.value&&!detail.value.published){const a=detail.value;await start(a);step.value=3}
 }
+async function editDetailSurvey(){
+  const a=detail.value
+  if(!a||!allowed(a).draft)return
+  await start(a)
+  if(draft.value?.id===a.id){
+    step.value=1
+    editSelectedSurvey()
+  }
+}
 async function guideAction(key:string){
   const a=detail.value,s=detailSurvey.value
   if(!a)return
   if(key==='basic'||key==='survey'||key==='publish'){if(!allowed(a).draft)return;await start(a);step.value=key==='basic'?0:key==='survey'?1:3;return}
-  if(key==='people'){tab.value='调查对象';if(allowed(a).rosterEdit)importTarget.value='detail';return}
+  if(key==='people'){tab.value='调研对象';return}
   if(key==='trial'&&s){tab.value='调查问卷';showActivityTrial(s);return}
   if(key==='send'||key==='retry'){tab.value='消息发送';if(key==='send')batch.value=true;return}
   if(key==='results'){tab.value='测评结果';return}
@@ -462,7 +506,7 @@ async function changeWhitelist(a:Activity,value:Contact[]){
 async function exportWhitelist(a:Activity){
   try{
     const list=await activityApi.exportRoster(a.id)
-    await workbook('活动白名单.xlsx',[['姓名','手机号','邮箱','分组'],...list.map(p=>[p.name,p.phone,p.email,p.group])])
+    await workbook('调研对象名单.xlsx',[['姓名','手机号','邮箱','分组'],...list.map(p=>[p.name,p.phone,p.email,p.group])])
   }catch(e){ElMessage.error((e as Error).message)}
 }
 async function saveTemplate(t:Template){
@@ -532,7 +576,7 @@ async function openBatch(row:Delivery){
           <div class="section-title"><h2>进行中活动</h2><el-button link type="primary" @click="go('测评活动')">全部活动 <el-icon><ArrowRight/></el-icon></el-button></div>
           <el-table :data="activeActivities" empty-text="暂无进行中的活动">
             <el-table-column :formatter="(row:Activity)=>row.name||'未命名活动草稿'" prop="name" label="活动名称" min-width="250"/><el-table-column label="状态" width="100"><template #default="{row}"><el-tag type="success">进行中</el-tag></template></el-table-column>
-            <el-table-column label="调查对象" min-width="170"><template #default="{row}">{{totalPeople(row)}} 人</template></el-table-column>
+            <el-table-column label="调研对象" min-width="170"><template #default="{row}">{{totalPeople(row)}} 人</template></el-table-column>
             <el-table-column label="截止时间（北京时间）" min-width="155"><template #default="{row}">{{time(row.end)}}</template></el-table-column>
             <el-table-column label="操作" width="90"><template #default="{row}"><el-button link type="primary" @click="showDetail(row)">查看详情</el-button></template></el-table-column>
           </el-table>
@@ -546,13 +590,14 @@ async function openBatch(row:Delivery){
         <template v-if="draft">
           <div class="page-title"><div><h1>{{draft.name?'设置测评活动':'新建测评活动'}}</h1><p>选择调查问卷和对象，确认试答后发布。</p></div><el-button @click="navigate('测评活动')">返回列表</el-button></div>
           <section class="panel wizard" :inert="wizardWriting||savingActivity">
-            <p role="status" class="muted">{{draftStatus}}</p><el-alert v-if="draftFailure" :title="draftFailure" type="error" :closable="false"/><el-steps :active="step" finish-status="success" simple><el-step title="基本信息"/><el-step title="设置问卷"/><el-step title="调查对象"/><el-step title="发布设置"/></el-steps>
+            <p role="status" class="muted">{{draftStatus}}</p><el-alert v-if="draftFailure" :title="draftFailure" type="error" :closable="false"/><el-steps :active="step" finish-status="success" simple><el-step title="基本信息"/><el-step title="设置问卷"/><el-step title="调研对象"/><el-step title="发布设置"/></el-steps>
             <div class="wizard-body">
               <el-alert v-if="error" :title="error" type="error" :closable="false" class="spaced"/>
-              <el-form v-if="step===0" label-position="top"><el-form-item label="活动名称" required><el-input v-model="draft.name" placeholder="请输入活动名称" maxlength="80"/></el-form-item><el-form-item label="活动说明"><el-input v-model="draft.description" type="textarea" :rows="4" placeholder="说明本次测评目的和范围"/></el-form-item></el-form>
+              <el-form v-if="step===0" label-position="top"><el-form-item label="活动名称" required><el-input v-model="draft.name" placeholder="请输入活动名称" maxlength="80"/></el-form-item><el-form-item label="活动说明"><el-input v-model="draft.description" type="textarea" :rows="4" placeholder="说明本次测评目的和范围"/></el-form-item><div class="two-columns"><el-form-item label="开始时间（北京时间）"><input v-model="draft.start" type="datetime-local" aria-label="开始时间"/></el-form-item><el-form-item label="截止时间"><input v-model="draft.end" type="datetime-local" aria-label="截止时间"/></el-form-item></div></el-form>
               <template v-else-if="step===1"><h2>选择问卷</h2><p class="muted">可直接调整当前活动的问卷，发布后保留当时的内容。</p><el-select v-model="draft.surveyId" @change="selectSurvey" placeholder="选择已有问卷" aria-label="选择已有问卷"><el-option v-for="s in surveyOptions" :key="s.id" :value="s.id" :label="s.name||'未命名问卷草稿'"/></el-select><div class="inline spaced"><el-button @click="openEditor(undefined,true)">手动创建</el-button><el-button @click="openEditor(undefined,true,'import')">批量导入问卷</el-button><el-button v-if="currentSurvey" @click="showPreview(currentSurvey)">预览所选问卷</el-button><el-button v-if="currentSurvey" @click="editSelectedSurvey">调整问卷</el-button></div></template>
-              <template v-else-if="step===2"><h2>本次活动白名单</h2><p class="muted">直接导入仅用于本次活动。发布后锁定名单快照。</p><Whitelist :people="draft.people" editable @change="value=>draft&&changeWhitelist(draft,value)" @import="importTarget='wizard'" @pick="pickPeople"/></template>
-              <template v-else><h2>确认发布设置</h2><el-form label-position="top"><div class="two-columns"><el-form-item label="开始时间（北京时间）"><input v-model="draft.start" type="datetime-local" aria-label="开始时间"/></el-form-item><el-form-item label="截止时间"><input v-model="draft.end" type="datetime-local" aria-label="截止时间"/></el-form-item></div><el-form-item label="验证码有效期（分钟）"><el-input-number v-model="draft.otpMinutes" :min="1" :max="15"/></el-form-item><el-form-item label="邀请方式"><el-checkbox-group v-model="draft.channels"><el-checkbox value="短信">短信邀请</el-checkbox><el-checkbox value="邮件">邮件邀请</el-checkbox></el-checkbox-group></el-form-item></el-form><el-alert :title="'发布将冻结当前问卷和 '+draft.people.length+' 人的名单，邀请需另行发送。'" type="info" :closable="false"/><div class="inline spaced"><el-button v-if="currentSurvey" @click="showActivityTrial(currentSurvey)">移动端预览与试答</el-button><el-button @click="async()=>{error='';if(await checkActivity())ElMessage.success('后端发布检查通过')}">发布前检查</el-button></div></template>
+              <template v-else-if="step===2"><h2>本次调研对象名单</h2><p class="muted">直接导入仅用于本次活动。发布后锁定名单快照。</p><Whitelist :people="draft.people" editable @change="value=>draft&&changeWhitelist(draft,value)" @import="importTarget='wizard'" @pick="pickPeople"/></template>
+              <TestRun v-if="localDemo&&syntheticLab&&step===3&&draft.revision&&currentSurvey" :activity="draft"/>
+              <template v-if="step===3"><h2>确认发布设置</h2><el-form label-position="top"><p>作答时间（北京时间） {{time(draft.start)}} 至 {{time(draft.end)}} <el-button link type="primary" @click="step=0">修改时间</el-button></p><el-form-item label="验证码有效期（分钟）"><el-input-number v-model="draft.otpMinutes" :min="1" :max="15"/></el-form-item><el-form-item label="邀请方式"><el-checkbox-group v-model="draft.channels"><el-checkbox value="短信">短信邀请</el-checkbox><el-checkbox value="邮件">邮件邀请</el-checkbox></el-checkbox-group></el-form-item></el-form><el-alert :title="'发布将冻结当前问卷和 '+draft.people.length+' 人的名单，邀请需另行发送。'" type="info" :closable="false"/><div class="inline spaced"><el-button v-if="currentSurvey" @click="showActivityTrial(currentSurvey)">移动端预览与试答</el-button><el-button @click="async()=>{error='';if(await checkActivity())ElMessage.success('后端发布检查通过')}">发布前检查</el-button></div></template>
             </div>
             <div class="wizard-footer"><el-button :loading="savingActivity" @click="flushDraft()">{{draftFailure?'重试保存':'保存草稿'}}</el-button><div><el-button v-if="step" @click="step--;error=''">上一步</el-button><el-button v-if="step<3" type="primary" @click="next">下一步</el-button><el-button v-else type="primary" :loading="savingActivity" @click="publish">确认发布</el-button></div></div>
           </section>
@@ -560,7 +605,7 @@ async function openBatch(row:Delivery){
         <template v-else-if="detail">
           <el-button link type="primary" @click="detail.archived?openArchive():go('测评活动')">‹ 返回活动列表</el-button>
           <el-alert v-if="detail.archived" title="此活动已归档。历史数据可在「测评活动 → 已归档」查看。" type="info" :closable="false"><el-button link type="primary" @click="openArchive">查看已归档活动</el-button></el-alert>
-          <section class="panel spaced detail-head"><div class="page-title"><div><div class="inline"><h1>{{detail.name}}</h1><el-tag :type="label(detail)">{{status(detail)}}</el-tag></div><p>{{time(detail.start)}} 至 {{time(detail.end)}}</p></div><div><el-button v-if="allowed(detail).draft" type="primary" @click="start(detail)">继续编辑</el-button><el-button v-if="detail.published" tag="a" :href="link(detail)" target="_blank" rel="noopener">打开公共活动链接</el-button><el-button v-if="allowed(detail).send" type="primary" @click="tab='消息发送'">发送邀请</el-button></div></div><div class="progress-line"><span>调查对象 {{totalPeople(detail)}} 人 · 正式作答尚未开放</span></div></section>
+          <section class="panel spaced detail-head"><div class="page-title"><div><div class="inline"><h1>{{detail.name}}</h1><el-tag :type="label(detail)">{{status(detail)}}</el-tag></div><p>{{time(detail.start)}} 至 {{time(detail.end)}}（北京时间）</p></div><div><el-button v-if="allowed(detail).draft" type="primary" @click="start(detail)">继续编辑</el-button><el-button v-if="detail.published" tag="a" :href="link(detail)" target="_blank" rel="noopener">打开公共活动链接</el-button><el-button v-if="allowed(detail).send" type="primary" @click="tab='消息发送'">发送邀请</el-button></div></div><div class="progress-line"><span>调研对象 {{totalPeople(detail)}} 人 · {{detail.syntheticLab?'测试作答已回收 '+recovered+' 份':'正式作答尚未开放'}}</span></div></section>
           <section v-if="guide" class="panel spaced activity-guide">
             <div class="section-title"><div><h2>活动工作指引</h2><p class="muted">下一步：{{guide.recommendation.description}}</p></div><el-button type="primary" plain @click="guideAction(guide.recommendation.key)">{{guide.recommendation.action}}</el-button></div>
             <details><summary>{{guide.tasks.filter(task=>task.done).length}} / {{guide.tasks.length}} 项已完成 · 查看任务进度</summary>
@@ -568,16 +613,17 @@ async function openBatch(row:Delivery){
             </details>
           </section>
           <section class="panel spaced"><el-tabs v-model="tab"><el-tab-pane v-for="name in tabs" :key="name" :label="name" :name="name"/></el-tabs>
-            <div v-if="tab==='活动概览'"><div class="section-title"><h2>活动信息</h2><el-button link type="primary" @click="openOperationLog">查看操作记录</el-button></div><el-descriptions :column="2" border><el-descriptions-item label="活动名称">{{detail.name}}</el-descriptions-item><el-descriptions-item label="问卷版本">{{detailSurvey?.name??'未选择'}} {{detailSurvey?'V'+detailSurvey.version:''}}</el-descriptions-item><el-descriptions-item label="调查对象">{{totalPeople(detail)}} 人</el-descriptions-item><el-descriptions-item label="邀请渠道">{{detail.channels.join('、')}}</el-descriptions-item><el-descriptions-item label="活动说明">{{detail.description||'—'}}</el-descriptions-item></el-descriptions><div class="inline spaced"><el-button v-if="allowed(detail).copy" @click="copyActivity(detail)">复制活动</el-button><el-button v-if="allowed(detail).remove" type="danger" plain @click="lifecycle(detail,'remove')">删除草稿</el-button><el-button v-if="allowed(detail).retract" @click="lifecycle(detail,'retract')">撤回发布</el-button><el-button v-if="allowed(detail).end" @click="lifecycle(detail,'end')">结束活动</el-button><el-button v-if="allowed(detail).archive" @click="lifecycle(detail,'archive')">归档活动</el-button><el-button v-if="allowed(detail).restore" @click="lifecycle(detail,'restore')">恢复至已结束</el-button></div></div>
-            <div v-else-if="tab==='调查问卷'"><div class="section-title"><h2>{{detailSurvey?.name??'暂无问卷'}}</h2><el-button v-if="detailSurvey" @click="showActivityTrial(detailSurvey)">检查与试答</el-button></div><p v-if="detailSurvey" class="muted">V{{detailSurvey.version}} · {{detail.published?'已冻结版本':'当前草稿所选版本'}}</p><el-table :data="detailSurvey?.questions??[]"><el-table-column prop="title" label="题目"/><el-table-column prop="type" label="题型" width="140"/></el-table></div>
-            <div v-else-if="tab==='调查对象'"><h2>{{detail.published?'已冻结白名单':'活动白名单'}}</h2><p class="muted spaced">共 {{totalPeople(detail)}} 人。{{detail.published?'发布后名单锁定，初始名单快照保留。':'可在当前活动内直接维护名单。'}}</p><Whitelist :people="detail.people"  :editable="!!allowed(detail).rosterEdit" :can-export="allowed(detail).export" @export="exportWhitelist(detail)" @change="value=>detail&&changeWhitelist(detail,value)" @import="importTarget='detail'" @pick="pickPeople"/></div>
+            <div v-if="tab==='活动概览'"><div class="section-title"><h2>活动信息</h2><el-button link type="primary" @click="openOperationLog">查看操作记录</el-button></div><el-descriptions :column="2" border><el-descriptions-item label="活动名称">{{detail.name}}</el-descriptions-item><el-descriptions-item label="问卷版本">{{detailSurvey?.name??'未选择'}} {{detailSurvey?'V'+detailSurvey.version:''}}</el-descriptions-item><el-descriptions-item label="调研对象">{{totalPeople(detail)}} 人</el-descriptions-item><el-descriptions-item label="邀请渠道">{{detail.channels.join('、')}}</el-descriptions-item><el-descriptions-item label="活动说明">{{detail.description||'—'}}</el-descriptions-item></el-descriptions><div class="inline spaced"><el-button v-if="allowed(detail).copy" @click="copyActivity(detail)">复制活动</el-button><el-button v-if="allowed(detail).remove" type="danger" plain @click="lifecycle(detail,'remove')">删除草稿</el-button><el-button v-if="allowed(detail).retract" @click="lifecycle(detail,'retract')">撤回发布</el-button><el-button v-if="allowed(detail).extend" @click="deadline=detail.end.slice(0,16);editingDeadline=true">延长截止时间</el-button><el-button v-if="allowed(detail).end" @click="lifecycle(detail,'end')">结束活动</el-button><el-button v-if="allowed(detail).archive" @click="lifecycle(detail,'archive')">归档活动</el-button><el-button v-if="allowed(detail).restore" @click="lifecycle(detail,'restore')">恢复至已结束</el-button></div></div>
+            <div v-else-if="tab==='调查问卷'"><div class="section-title"><h2>{{detailSurvey?.name??'暂无问卷'}}</h2><div class="inline"><el-button v-if="detailSurvey&&allowed(detail).draft" type="primary" @click="editDetailSurvey">编辑活动问卷</el-button><el-button v-if="detailSurvey" @click="showActivityTrial(detailSurvey)">检查与试答</el-button></div></div><p v-if="detailSurvey" class="muted">V{{detailSurvey.version}} · {{detail.published?'已冻结版本':'当前草稿所选版本'}}</p><el-table :data="detailSurvey?.questions??[]"><el-table-column prop="title" label="题目"/><el-table-column prop="type" label="题型" width="140"/></el-table></div>
+            <div v-else-if="tab==='调研对象'"><h2>{{detail.published?'已冻结的调研对象':'调研对象名单'}}</h2><p class="muted spaced">{{detail.published?'发布后名单锁定，初始名单快照保留。':'可在当前活动内直接维护名单。'}}</p><Whitelist :people="detail.people"  :editable="!!allowed(detail).rosterEdit" :can-export="allowed(detail).export" @export="exportWhitelist(detail)" @change="value=>detail&&changeWhitelist(detail,value)" @import="importTarget='detail'" @pick="pickPeople"/></div>
             <div v-else-if="tab==='消息发送'">
               <div class="section-title"><h2>消息发送</h2><el-button v-if="allowed(detail).send" type="primary" @click="batch=true">新建群发任务</el-button></div>
               <p class="muted">真实通道的受理记录不代表终端送达。模拟回执单独标识。</p>
               <MessageBatch v-if="batch&&detail" :activity="detail" :templates="templates" @close="batch=false" @deliver="deliver"/>
               <h3 class="spaced">消息批次</h3><el-table :data="deliveries" empty-text="暂无发送记录"><el-table-column prop="time" label="时间" min-width="150"/><el-table-column label="批次" width="100"><template #default="{row}">{{row.batch?.slice(0,8)||'—'}}</template></el-table-column><el-table-column prop="channel" label="渠道" width="75"/><el-table-column prop="kind" label="用途" min-width="130"/><el-table-column prop="total" label="总计" width="75"/><el-table-column prop="failed" label="失败" width="75"/><el-table-column prop="transport" label="通道" width="110"/><el-table-column prop="status" label="批次状态" min-width="180"/><el-table-column label="操作" width="145"><template #default="{row}"><el-button link type="primary" @click="openBatch(row)">发送明细</el-button><el-button v-if="row.retryable&&allowed(detail).send" link type="primary" @click="retry(row)">重试失败</el-button></template></el-table-column></el-table>
             </div>
-            <div v-else-if="tab==='测评结果'"><SyntheticResults v-if="localDemo&&syntheticLab&&detail.publication" :key="detail.id" :activity-id="detail.id"/><el-alert v-else title="正式作答及回收统计尚未开放。试答内容不保存。" type="info" :closable="false"/></div>
+            <TestRun v-else-if="localDemo&&syntheticLab&&tab==='全流程测试'" :key="detail.id" :activity="detail" @clear="go('测评活动')"/>
+            <div v-else-if="tab==='测评结果'"><SyntheticResults v-if="localDemo&&syntheticLab&&detail.syntheticLab" :key="detail.id" :activity-id="detail.id"/><el-alert v-else title="正式作答及回收统计尚未开放。试答内容不保存。" type="info" :closable="false"/></div>
           </section>
         </template>
         <p v-else-if="detailLoading" class="muted">正在读取活动详情…</p>
@@ -588,7 +634,7 @@ async function openBatch(row:Delivery){
             <el-alert v-if="activityError" :title="activityError" type="error" :closable="false"/><el-table :data="activityRows" empty-text="没有符合条件的活动">
               <el-table-column :formatter="(row:Activity)=>row.name||'未命名活动草稿'" prop="name" label="活动名称" min-width="220"><template #default="{row}"><el-button link type="primary" @click="showDetail(row)">{{row.name}}</el-button></template></el-table-column>
               <el-table-column label="状态" width="100"><template #default="{row}"><el-tag :type="label(row)">{{status(row)}}</el-tag></template></el-table-column>
-              <el-table-column label="调查对象" width="95"><template #default="{row}">{{totalPeople(row)}}</template></el-table-column>
+              <el-table-column label="调研对象" width="95"><template #default="{row}">{{totalPeople(row)}}</template></el-table-column>
               <el-table-column label="截止时间" min-width="155"><template #default="{row}">{{time(row.end)}}</template></el-table-column>
               <el-table-column label="操作" min-width="235"><template #default="{row}"><el-button link type="primary" @click="showDetail(row)">详情</el-button><el-button v-if="allowed(row).draft" link type="primary" @click="start(row)">继续编辑</el-button><el-button v-if="allowed(row).copy" link type="primary" @click="copyActivity(row)">复制</el-button><el-button v-if="allowed(row).remove" link type="danger" @click="lifecycle(row,'remove')">删除草稿</el-button><el-button v-if="allowed(row).archive" link @click="lifecycle(row,'archive')">归档</el-button><el-button v-if="allowed(row).restore" link type="primary" @click="lifecycle(row,'restore')">恢复至已结束</el-button></template></el-table-column>
             </el-table><p class="table-footer">共 {{activityRows.length}} 项</p>
@@ -606,7 +652,8 @@ async function openBatch(row:Delivery){
       <section v-else-if="page==='消息模板'"><el-alert v-if="templateError" :title="templateError" type="error" :closable="false"/><TemplateLibrary :templates="templates" :sample="activities[0]??createActivity()" :save-template="saveTemplate" @copy="copyTemplate" @remove="removeTemplate"/></section>
     </main>
   </div>
-  <ImportDialog v-if="importTarget" :title="importTarget==='public'?'导入公共联系人':'导入活动白名单'" :existing="importTarget==='wizard'?(draft?.people??[]):importTarget==='detail'?(detail?.people??[]):db.contacts" @close="importTarget=''"  :activity-id="importTarget==='detail'?detail?.id:importTarget==='wizard'&&draft?.revision?draft.id:undefined" :server-preview="importTarget!=='public'" :allow-replace="importTarget!=='public'" @import="applyImport"/>
+  <el-dialog v-model="editingDeadline" title="延长截止时间（北京时间）" width="min(450px,95vw)"><input v-model="deadline" type="datetime-local" aria-label="新截止时间"/><template #footer><el-button @click="editingDeadline=false">取消</el-button><el-button type="primary" :loading="deadlineBusy" @click="applyDeadline">确认延期</el-button></template></el-dialog>
+  <ImportDialog v-if="importTarget" :title="importTarget==='public'?'导入公共联系人':'导入调研对象名单'" :existing="importTarget==='wizard'?(draft?.people??[]):importTarget==='detail'?(detail?.people??[]):db.contacts" @close="importTarget=''"  :activity-id="importTarget==='detail'?detail?.id:importTarget==='wizard'&&draft?.revision?draft.id:undefined" :server-preview="importTarget!=='public'" :allow-replace="importTarget!=='public'" @import="applyImport"/>
   <el-dialog v-model="pick" title="从联系人库选择" width="min(720px,94vw)"><el-table :data="db.contacts" max-height="380" @selection-change="(value: Contact[])=>selectedPeople=value"><el-table-column type="selection"/><el-table-column prop="name" label="姓名"/><el-table-column prop="phone" label="手机号"/><el-table-column prop="email" label="邮箱"/><el-table-column prop="group" label="分组"/></el-table><template #footer><el-button @click="pick=false">取消</el-button><el-button type="primary" :disabled="!selectedPeople.length" @click="applyPeople">加入本次活动</el-button></template></el-dialog>
   <el-dialog :model-value="!!preview" :title="previewMode==='mobile'?'移动端预览与试答':'电脑端预览与试答'" :width="previewMode==='mobile'?'min(480px,94vw)':'min(840px,94vw)'" @close="preview=undefined"><el-alert v-if="trialDone" title="试答完成，本次试答未计入回收结果。" type="success" :closable="false"/><AnswerForm v-if="preview&&!trialDone" :key="preview.id" :survey="preview" preview @submit="finishTrial"/><div v-if="trialDone" class="inline spaced"><el-button @click="trialDone=false">重新试答</el-button><el-button v-if="activityTrial&&((detail&&!detail.published)||draft)" type="primary" @click="advanceAfterTrial">继续发布设置</el-button></div></el-dialog>
   <el-dialog :model-value="!!contact" :title="originalPhone?'编辑联系人':'新增联系人'" width="min(480px,94vw)" @close="contact=undefined"><el-form v-if="contact" label-position="top"><el-form-item label="姓名" required><el-input v-model.trim="contact.name"/></el-form-item><el-form-item label="手机号" required><el-input v-model.trim="contact.phone"/></el-form-item><el-form-item label="邮箱"><el-input v-model.trim="contact.email"/></el-form-item><el-form-item label="分组"><el-input v-model.trim="contact.group"/></el-form-item></el-form><template #footer><el-button @click="contact=undefined">取消</el-button><el-button type="primary" @click="saveContact">保存联系人</el-button></template></el-dialog>

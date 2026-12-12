@@ -33,17 +33,20 @@ class VerificationService {
     private final MessageDispatch dispatch;
     private final SecretKeySpec key;
     private final String template;
+    private final boolean syntheticOnly;
     private final ThreadPoolExecutor sender=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(16), task->new Thread(task,"integrity-otp-sender"),new ThreadPoolExecutor.AbortPolicy());
 
     VerificationService(JdbcClient db,TransactionTemplate tx,ActivityService activities,MessageChannels channels,MessageDispatch dispatch,
                         @Value("${integrity.otp.key}") String secret,
-                        @Value("${integrity.otp.template:}") String configuredTemplate){
+                        @Value("${integrity.otp.template:}") String configuredTemplate,
+                        @Value("${integrity.synthetic-ballots.enabled:false}") boolean syntheticOnly){
         String template=configuredTemplate.isBlank()?"您的廉洁测评验证码是 {code}，请勿转发。":configuredTemplate;
         if(!secret.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("OTP key must be 32 random bytes in hex");
         this.db=db;this.tx=tx;this.activities=activities;this.channels=channels;this.dispatch=dispatch;
         if(template.length()>300||!template.matches("[^{}]*\\{code\\}[^{}]*"))throw new IllegalArgumentException("OTP template must contain exactly one code variable");
         this.template=template;
+        this.syntheticOnly=syntheticOnly;
         key=new SecretKeySpec(HexFormat.of().parseHex(secret),"HmacSHA256");
     }
 
@@ -68,7 +71,7 @@ class VerificationService {
     private Ticket reserve(String slug,String phone,String challenge){
         Row a=activities.publicRow(slug,true).orElse(null);
         var active=channels.selected("SMS").orElse(null);
-        if(a==null||!state(a).equals("进行中")||active==null||!channels.canary("SMS",phone))return null;
+        if(a==null||(syntheticOnly&&!a.config().path("syntheticLab").asBoolean())||!state(a).equals("进行中")||active==null||!channels.canary("SMS",phone))return null;
         boolean eligible=db.sql("SELECT EXISTS(SELECT 1 FROM activity_recipient WHERE tenant_id=:tenant AND activity_id=:id AND phone=:phone)")
                 .param("tenant",a.tenant()).param("id",a.id()).param("phone",phone).query(Boolean.class).single();
         if(!eligible)return null;
@@ -136,7 +139,7 @@ class VerificationService {
         catch(IllegalArgumentException|NullPointerException e){return false;}
         return Boolean.TRUE.equals(tx.execute(status->{
             Row a=activities.publicRow(slug,true).orElse(null);
-            if(a==null||!state(a).equals("进行中"))return false;
+            if(a==null||(syntheticOnly&&!a.config().path("syntheticLab").asBoolean())||!state(a).equals("进行中"))return false;
             var proof=db.sql("""
                     SELECT code_digest,failures FROM activity_verification_challenge
                     WHERE tenant_id=:tenant AND activity_id=:id AND challenge_id=:challenge

@@ -4,7 +4,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 jar_path=backend/target/integrity-service-0.1.0-SNAPSHOT.jar
 contents=$(jar tf "$jar_path")
-if [[ "$contents" == *LocalDevelopmentIdentity.class* || "$contents" == *LocalMockMessageTransport.class* || "$contents" == *LocalBallotController.class* || "$contents" == *LocalBallots.class* ]]; then
+if [[ "$contents" == *LocalDevelopmentIdentity.class* || "$contents" == *LocalMockMessageTransport.class* || "$contents" == *LocalBallotController.class* || "$contents" == *LocalBallots.class* || "$contents" == *LocalMockInbox.class* ]]; then
   printf '默认制品含本地身份或消息适配器\n' >&2
   exit 1
 fi

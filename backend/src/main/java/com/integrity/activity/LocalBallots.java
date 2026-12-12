@@ -24,10 +24,11 @@ class LocalBallots {
     private final ActivityService activities;
     private final VerificationService verification;
     private final ObjectMapper json;
+    private final LocalMockInbox inbox;
     private final SecureRandom random = new SecureRandom();
 
     LocalBallots(JdbcClient db,TransactionTemplate tx,ActivityService activities,VerificationService verification,
-                 MessageChannels channels,ObjectMapper json) {
+                 MessageChannels channels,ObjectMapper json,LocalMockInbox inbox) {
         if (!db.sql("SELECT DATABASE()").query(String.class).single().matches("integrity_ballot_test_[a-z0-9_]+")
                 || !channels.selected("SMS").map(MessageTransport::mode).orElse("").equalsIgnoreCase("mock")
                 || !channels.selected("EMAIL").map(MessageTransport::mode).orElse("").equalsIgnoreCase("mock"))
@@ -37,10 +38,73 @@ class LocalBallots {
         this.activities=activities;
         this.verification=verification;
         this.json=json;
+        this.inbox=inbox;
+    }
+
+    JsonNode createTest(Identity user,String sourceId) {
+        return tx.execute(status -> {
+            var source=activities.find(user.tenant(),sourceId,true);
+            if(source.surveyId()==null)throw invalid("survey","请先在活动中保存问卷");
+            var now=java.time.LocalDateTime.now(ZONE).truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+            var config=json.createObjectNode().put("name","【全流程测试】"+source.name().substring(0,Math.min(180,source.name().length())))
+                    .put("description","仅用于合成数据验收，答卷不计入正式调查")
+                    .put("surveyId",source.surveyId()).put("surveyVersion",source.surveyVersion())
+                    .put("start",now.minusMinutes(1).toString())
+                    .put("end",now.plusHours(8).toString()).put("otpMinutes",5);
+            config.putArray("channels").add("短信").add("邮件");
+            var people=config.putArray("people");
+            for(int i=1;i<=500;i++){
+                String phone=i<=3?"1996000000"+i:String.format(Locale.ROOT,"19961%06d",i);
+                people.addObject().put("name","合成对象 "+i).put("phone",phone)
+                        .put("email","contact"+i+"@example.invalid").put("group",i<=200?"合成 A":"合成 B");
+            }
+            var created=activities.save(user,null,config,true);
+            String id=created.path("id").asString();
+            db.sql("""
+                    UPDATE assessment_activity SET configuration=JSON_SET(configuration,'$.syntheticLab',true)
+                    WHERE tenant_id=:tenant AND id=:id
+                    """).param("tenant",user.tenant()).param("id",id).update();
+            return activities.get(user,id);
+        });
+    }
+
+    List<LocalMockInbox.Message> messages(Identity user,String id) {
+        var row=fixture(user,id,false);
+        if(!state(row).equals("进行中"))return List.of();
+        return activeChallenges(row).stream().map(inbox::read).flatMap(Optional::stream).toList();
+    }
+
+    private List<String> activeChallenges(ActivityService.Row row){
+        return db.sql("""
+                SELECT challenge_id FROM activity_verification_challenge
+                WHERE tenant_id=:tenant AND activity_id=:id AND state='ACTIVE' AND expires_at>CURRENT_TIMESTAMP(6)
+                ORDER BY sent_at DESC
+                """).param("tenant",row.tenant()).param("id",row.id()).query(String.class).list();
+    }
+
+    private ActivityService.Row fixture(Identity user,String id,boolean lock){
+        var row=activities.find(user.tenant(),id,lock);
+        if(!row.config().path("syntheticLab").asBoolean())throw invalid("activity","此操作仅适用于生成的全流程测试活动");
+        return row;
+    }
+
+    void clear(Identity user,String id){
+        tx.executeWithoutResult(status->{
+            var row=fixture(user,id,true);
+            activeChallenges(row).forEach(inbox::remove);
+            db.sql("DELETE FROM synthetic_ballot WHERE tenant_id=:tenant AND activity_id=:id")
+                    .param("tenant",row.tenant()).param("id",id).update();
+            db.sql("DELETE FROM synthetic_eligibility WHERE activity_slug=:slug").param("slug",row.slug()).update();
+            db.sql("DELETE FROM activity_verification_challenge WHERE tenant_id=:tenant AND activity_id=:id")
+                    .param("tenant",row.tenant()).param("id",id).update();
+            db.sql("""
+                    UPDATE assessment_activity SET state='DELETED',revision=revision+1 WHERE tenant_id=:tenant AND id=:id
+                    """).param("tenant",row.tenant()).param("id",id).update();
+        });
     }
 
     boolean available(String slug) {
-        return activities.publicRow(slug,false).filter(a -> state(a).equals("进行中")).isPresent();
+        return activities.publicRow(slug,false).filter(a -> a.config().path("syntheticLab").asBoolean()&&state(a).equals("进行中")).isPresent();
     }
 
     record Issued(String ticket,JsonNode survey) {}
@@ -65,7 +129,7 @@ class LocalBallots {
         if (ticket==null || !ticket.matches("[0-9a-f]{64}")) throw invalid("ticket","测试资格无效");
         if (answers==null || answers.toString().length()>300_000) throw invalid("answers","答卷为空或超过长度上限");
         tx.executeWithoutResult(status -> {
-            var activity=activities.publicRow(slug,true).orElseThrow(() -> invalid("activity","测试活动不可用"));
+            var activity=activities.publicRow(slug,true).filter(a->a.config().path("syntheticLab").asBoolean()).orElseThrow(() -> invalid("activity","测试活动不可用"));
             var digest=digest(ticket);
             String eligibility=db.sql("""
                     SELECT CASE WHEN consumed THEN 'used' WHEN expires_at>CURRENT_TIMESTAMP(6) THEN 'valid' ELSE 'expired' END
@@ -86,7 +150,7 @@ class LocalBallots {
     }
 
     private ActivityService.Row active(String slug,boolean lock) {
-        var activity=activities.publicRow(slug,lock).orElseThrow(() -> invalid("activity","测试活动不可用"));
+        var activity=activities.publicRow(slug,lock).filter(a->a.config().path("syntheticLab").asBoolean()).orElseThrow(() -> invalid("activity","测试活动不可用"));
         if (!state(activity).equals("进行中")) throw conflict("activity","活动未开始或已结束");
         return activity;
     }

@@ -54,6 +54,12 @@ class ActivityController {
         return ApiResponse.ok(service.save(user,id==null?null:id.toString(),body,true));
     }
 
+    @PutMapping(ROOT+"/{id}/deadline")
+    @PreAuthorize("hasAuthority('integrity:activity:write')")
+    ApiResponse<ObjectNode> extend(@AuthenticationPrincipal Identity user,@PathVariable UUID id,@RequestBody JsonNode body){
+        return ApiResponse.ok(service.extend(user,id.toString(),body));
+    }
+
     @PostMapping(ROOT+"/check")
     @PreAuthorize("hasAuthority('integrity:activity:write')")
     ApiResponse<Void> check(@AuthenticationPrincipal Identity user,@RequestBody JsonNode body){service.check(user,body);return ApiResponse.ok(null);}

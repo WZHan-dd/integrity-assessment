@@ -27,6 +27,7 @@ export const activityApi={
     const base=a.revision?path(a.id):root
     return callApi<Activity>(base+(publish?'/publish':''),publish||!a.revision?'POST':'PUT',withRoster?a:{...a,people:undefined})
   },
+  extend:(a:Activity,end:string)=>callApi<Activity>(path(a.id)+'/deadline','PUT',{end,revision:a.revision}),
   check:(a:Activity)=>callApi<null>(root+'/check','POST',a),
   command:(id:string,action:string)=>callApi<Activity|null>(path(id)+'/commands/'+encodeURIComponent(action),'POST'),
   roster:(a:Activity,people:Contact[])=>callApi<Contact[]>(path(a.id)+'/roster?revision='+a.revision,'PUT',people),

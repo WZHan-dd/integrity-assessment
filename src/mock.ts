@@ -12,7 +12,7 @@ const survey:Survey={id:'integrity',name:'外部合作方廉洁测评',descripti
 ]}
 export const dateInput=(offset:number) => {
   const date=new Date(Date.now()+offset*86400000)
-  return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16)
+  return new Date(date.getTime()+8*3600000).toISOString().slice(0,16)
 }
 export const createActivity=(surveyId=''):Activity=>({id:uid(),name:'',description:'',surveyId,people:[],start:dateInput(-1),end:dateInput(7),channels:['短信','邮件'],published:false,archived:false})
 const demo={...createActivity(survey.id),id:'demo',name:'外部合作方廉洁测评示例',snapshot:clone(survey),people:clone(people),published:true}
