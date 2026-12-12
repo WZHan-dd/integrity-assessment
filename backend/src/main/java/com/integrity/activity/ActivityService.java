@@ -73,7 +73,9 @@ public class ActivityService {
 
     record Row(String id, String slug, String name, String state, int revision, String surveyId,
                Integer surveyVersion, int publication, JsonNode config, String tenant) {}
-    public record Person(String name, String phone, String email, String group, String company, boolean verified, boolean completed) {
+    public record Person(String name, String phone, String email, String group, String company,
+                         @com.fasterxml.jackson.annotation.JsonProperty(access=com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY) Boolean verified,
+                         @com.fasterxml.jackson.annotation.JsonProperty(access=com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY) Boolean completed) {
         Person(String name,String phone,String email,String group) { this(name,phone,email,group,"",false,false); }
     }
     record RowResult(int line, Person person, String error) {}
