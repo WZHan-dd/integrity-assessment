@@ -60,7 +60,8 @@ async function apply(){
 </script>
 <template>
 <el-dialog :model-value="true" title="从材料识别问卷" width="min(1120px,96vw)" @close="emit('close')">
-  <div class="inline">
+  <p class="muted">下载模板或上传已有问卷，也可粘贴文本。核对题型、选项、必填和规则后，再生成可编辑问卷。</p>
+  <div class="inline spaced">
     <el-radio-group v-model="kind" @change="result=undefined;error='';label=kind==='request'?'自然语言需求':'粘贴材料'"><el-radio-button value="material">问卷材料</el-radio-button><el-radio-button value="request">自然语言需求</el-radio-button></el-radio-group>
     <label v-if="kind==='material'" class="file-label">上传 Word、Excel 或 PDF <input type="file" accept=".docx,.xlsx,.pdf" aria-label="上传问卷材料" :disabled="busy" @change="upload"/></label>
   </div>
@@ -80,7 +81,7 @@ async function apply(){
     <details v-if="issues.length||checks.length" class="panel spaced" open>
       <summary>集中核对与修正建议</summary>
       <div class="recognition-review">
-        <div v-for="(i,index) in issues" :key="'m'+index" class="check-item"><div><strong>原文第 {{i.line}} 行 · {{i.message}}</strong><p class="muted">{{i.original}}</p></div><el-button v-if="i.question!==undefined" link type="primary" @click="locate(i.question)">定位题目</el-button></div>
+        <div v-for="(i,index) in issues" :key="'m'+index" class="check-item"><div><strong>原文第 {{i.line}} 行 · {{i.message}}</strong><p class="muted">{{i.original}}</p><p>可在下方修正题干、题型或选项。条件规则可在生成后用整卷逻辑调整。</p></div><el-button v-if="i.question!==undefined" link type="primary" @click="locate(i.question)">定位题目</el-button></div>
         <div v-for="(i,index) in checks" :key="'c'+index" class="check-item"><div><strong>{{i.level}} · {{i.message}}</strong><p class="muted">{{i.fix}}</p></div><el-button v-if="i.question" link type="primary" @click="locate(rows.findIndex(q=>q.id===i.question))">定位题目</el-button></div>
       </div>
     </details>

@@ -1,5 +1,5 @@
 import {choiceTypes,choices,scoreRange,pathFor,types,upgrade,type Answer,type Question,type Rule,type Survey} from './model'
-export interface Issue { level:'错误'|'建议'; question?:string; rule?:string; field:string; message:string; fix:string }
+export interface Issue { level:'错误'|'待确认'|'建议'; question?:string; rule?:string; field:string; message:string; fix:string }
 export function describe(rule:Rule,survey:Survey){
   const name=(id:string)=>{const i=survey.questions.findIndex(q=>q.id===id);return i<0?'未指定或已删除的题目':'第 '+(i+1)+' 题「'+(survey.questions[i].title||'未命名')+'」'}
   const clauses=rule.conditions.map(c=>{
@@ -78,14 +78,18 @@ export function checkSurvey(input:Survey):Issue[]{
     }
     const sourceIds=new Set(rules.flatMap(r=>r.conditions.map(c=>c.questionId)))
     const all=scenarios(s,sourceIds)
-    if(!all)add('条件组合过多，无法穷举全部路径','逐一试答关键分支','logic',undefined,undefined,'建议')
+    if(!all)add('这份问卷有多条条件规则，请确认常见作答路径。','通过移动端试答核对典型回答能否看到应答的题目。','logic',undefined,undefined,'待确认')
     else {
       const marked=Object.fromEntries(s.questions.filter(q=>!sourceIds.has(q.id)&&q.type!=='说明文字').map(q=>[q.id,'已作答']))
       const reached=new Set(all.flatMap(a=>pathFor(s,{...marked,...a}).questions.map(q=>q.id)))
       for(const q of s.questions)if(!reached.has(q.id))add('题目无法到达','检查前置跳转、结束与显示条件','logic',q.id)
     }
   }
-  if(rules.some(r=>r.action==='显示'&&s.questions.find(q=>q.id===r.target)?.required))add('条件题仅在显示且到达时必答，离开路径后清空答案','试答正反分支，核对回收口径','logic',undefined,undefined,'建议')
+  for(const rule of rules.filter(r=>r.action==='显示')){
+    if(issues.some(i=>i.level==='错误'&&(i.rule===rule.id||i.question===rule.target)))continue
+    const target=s.questions.find(q=>q.id===rule.target)
+    if(target)add(describe(rule,s)+'。请确认符合调查要求。','如需更改触发答案，打开此条规则；也可分别选择不同答案试答。','logic',rule.target,rule.id,'待确认')
+  }
   return issues
 }
 function conditionMatches(r:Rule,values:Record<string,Answer>){

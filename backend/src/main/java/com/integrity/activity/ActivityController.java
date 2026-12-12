@@ -54,6 +54,12 @@ class ActivityController {
         return ApiResponse.ok(service.save(user,id==null?null:id.toString(),body,true));
     }
 
+    @PutMapping(ROOT+"/{id}/groups")
+    @PreAuthorize("hasAuthority('integrity:roster:write')")
+    ApiResponse<ObjectNode> group(@AuthenticationPrincipal Identity user,@PathVariable UUID id,@RequestBody JsonNode body){
+        return ApiResponse.ok(service.group(user,id.toString(),body));
+    }
+
     @PutMapping(ROOT+"/{id}/deadline")
     @PreAuthorize("hasAuthority('integrity:activity:write')")
     ApiResponse<ObjectNode> extend(@AuthenticationPrincipal Identity user,@PathVariable UUID id,@RequestBody JsonNode body){

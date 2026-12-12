@@ -276,6 +276,53 @@ public class ActivityService {
         return get(user,id);
     }
 
+    @Transactional
+    ObjectNode group(Identity user,String id,JsonNode input){
+        Row row=find(user.tenant(),id,true);
+        draft(row);
+        if(row.revision()!=input.path("revision").asInt(-1))throw conflict("revision","名单已变更，请刷新后重试");
+        String name=clean(input.path("name").asString(),120,"group");
+        String previous=clean(input.path("previous").asString(),120,"group");
+        String action=input.path("action").asString();
+        var existing=groupNames(user.tenant(),id);
+        if(Set.of("create","rename").contains(action)){
+            if(name.isBlank()||existing.contains(name))throw invalid("group","请填写未使用的分组名称");
+            ensureGroup(user.tenant(),id,name);
+        }
+        if(Set.of("rename","delete").contains(action)){
+            if(!existing.contains(previous))throw invalid("group","原分组不存在");
+            db.sql("""
+                    UPDATE activity_recipient SET group_name=:name
+                    WHERE tenant_id=:tenant AND activity_id=:id AND group_name COLLATE utf8mb4_0900_bin=:previous
+                    """).param("name",action.equals("delete")?"":name).param("tenant",user.tenant()).param("id",id).param("previous",previous).update();
+            db.sql("DELETE FROM activity_group WHERE tenant_id=:tenant AND activity_id=:id AND name=:name")
+                    .param("tenant",user.tenant()).param("id",id).param("name",previous).update();
+        }else if(action.equals("move")){
+            if(!name.isEmpty()&&!existing.contains(name))throw invalid("group","请选择现有分组");
+            var values=input.path("phones");
+            if(!values.isArray()||values.isEmpty()||values.size()>5000)throw invalid("group","请选择调研对象");
+            var phones=values.valueStream().map(JsonNode::asString).distinct().toList();
+            var count=db.sql("SELECT COUNT(*) FROM activity_recipient WHERE tenant_id=:tenant AND activity_id=:id AND phone IN (:phones)")
+                    .param("tenant",user.tenant()).param("id",id).param("phones",phones).query(Integer.class).single();
+            if(count!=phones.size())throw conflict("group","部分对象已不在当前名单");
+            db.sql("UPDATE activity_recipient SET group_name=:name WHERE tenant_id=:tenant AND activity_id=:id AND phone IN (:phones)")
+                    .param("name",name).param("tenant",user.tenant()).param("id",id).param("phones",phones).update();
+        }else if(!action.equals("create"))throw invalid("group","未知分组操作");
+        revise(user,id);
+        audit(user,id,"ROSTER_GROUP","分组操作 "+action+" "+previous+" "+name);
+        return get(user,id);
+    }
+
+    private List<String> groupNames(String tenant,String id){
+        return db.sql("SELECT name FROM activity_group WHERE tenant_id=:tenant AND activity_id=:id ORDER BY name")
+                .param("tenant",tenant).param("id",id).query(String.class).list();
+    }
+
+    private void ensureGroup(String tenant,String id,String name){
+        db.sql("INSERT INTO activity_group(tenant_id,activity_id,name) VALUES(:tenant,:id,:name) ON DUPLICATE KEY UPDATE name=activity_group.name")
+                .param("tenant",tenant).param("id",id).param("name",name).update();
+    }
+
     List<Person> people(String tenant,String id){
         return db.sql("SELECT name,phone,email,group_name FROM activity_recipient WHERE tenant_id=:tenant AND activity_id=:id ORDER BY phone")
                 .param("tenant",tenant).param("id",id).query((rs,i)->new Person(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4))).list();
@@ -359,6 +406,7 @@ public class ActivityService {
     }
 
     private void insertRoster(String tenant,String id,List<Person> people){
+        people.stream().map(Person::group).filter(group->!group.isEmpty()).distinct().forEach(group->ensureGroup(tenant,id,group));
         for(Person p:people)db.sql("INSERT INTO activity_recipient (tenant_id,activity_id,phone,name,email,group_name) VALUES (:tenant,:id,:phone,:name,:email,:group)")
                 .param("tenant",tenant).param("id",id).param("phone",p.phone()).param("name",p.name()).param("email",p.email()).param("group",p.group()).update();
     }
@@ -396,6 +444,7 @@ public class ActivityService {
         out.put("peopleCount",count).put("hasFormalBatch",row.publication()>0&&formalBatch(user.tenant(),row.id()));
         out.set("people",json.valueToTree(detail&&user.permissions().contains("integrity:roster:read")?people(user.tenant(),row.id()):List.of()));
         if(detail){
+            if(user.permissions().contains("integrity:roster:read"))out.set("groups",json.valueToTree(groupNames(user.tenant(),row.id())));
             ObjectNode snapshot=null;
             if(row.publication()>0&&!row.state().equals("DRAFT")){
                 snapshot=db.sql("SELECT questionnaire_snapshot FROM activity_publication WHERE tenant_id=:tenant AND activity_id=:id AND publication_no=:n")

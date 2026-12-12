@@ -23,8 +23,8 @@ const total=computed(()=>selected.value.reduce((sum,c)=>sum+counts.value[c],0))
 const reachable=computed(()=>people.value.filter(p=>selected.value.some(c=>c==='短信'?phonePattern.test(p.phone):emailPattern.test(p.email))).length)
 
 const people=computed(()=>scope.value==='全部'?props.activity.people:props.activity.people.filter(p=>recipients.value.includes(p.phone)))
-const groups=computed(()=>[...new Set(props.activity.people.map(p=>p.group).filter(Boolean))].sort())
-const filtered=computed(()=>props.activity.people.filter(p=>(!group.value||p.group===group.value)
+const groups=computed(()=>props.activity.groups??[...new Set(props.activity.people.map(p=>p.group).filter(Boolean))].sort())
+const filtered=computed(()=>props.activity.people.filter(p=>(!group.value||(group.value==='__ungrouped__'?!p.group:p.group===group.value))
   &&[p.name,p.phone,p.email,p.group].some(v=>v.toLowerCase().includes(query.value.trim().toLowerCase()))))
 function addFiltered(){recipients.value=[...new Set([...recipients.value,...filtered.value.map(p=>p.phone)])]}
 function removeFiltered(){
@@ -95,7 +95,7 @@ async function send(testOnly:boolean){
     <template v-if="scope==='指定'">
       <div class="inline">
         <el-input v-model="query" placeholder="搜索合作方、姓名、手机或邮箱"/>
-        <select v-model="group" aria-label="按名单分组筛选"><option value="">全部分组</option><option v-for="g in groups" :key="g">{{g}}</option></select>
+        <select v-model="group" aria-label="按名单分组筛选"><option value="">全部分组</option><option value="__ungrouped__">未分组</option><option v-for="g in groups" :key="g">{{g}}</option></select>
         <el-button @click="addFiltered">选择筛选结果（{{filtered.length}}）</el-button>
         <el-button @click="removeFiltered">取消选中筛选结果</el-button>
         <el-button link @click="recipients=[]">清空选择</el-button>

@@ -7,6 +7,7 @@ import type {Activity} from './model'
 const props=defineProps<{activity:Activity}>()
 const emit=defineEmits<{clear:[]}>()
 const created=ref<Activity>()
+const delay=ref(0),minutes=ref(480)
 const base=()=>'/admin-api/integrity/activities/'+encodeURIComponent(props.activity.id)+'/synthetic-results/'
 const messages=ref<{phone:string;text:string}[]>([]), error=ref(''), busy=ref(false)
 let timer:number|undefined
@@ -20,7 +21,7 @@ onUnmounted(()=>clearInterval(timer))
 async function create(){
   if(busy.value)return
   busy.value=true;error.value=''
-  try{created.value=await callApi<Activity>(base()+'run','POST')}
+  try{created.value=await callApi<Activity>(base()+'run','POST',{delay:delay.value,minutes:minutes.value})}
   catch(e){error.value=(e as Error).message}
   finally{busy.value=false}
 }
@@ -35,6 +36,7 @@ async function clear(){
   <section class="panel spaced">
     <h2>全流程测试</h2>
     <p v-if="!activity.syntheticLab" class="muted spaced">用当前已保存问卷生成独立测试活动及 500 人合成名单。测试使用 Mock 通道，原活动配置保持不变。</p>
+    <div v-if="!activity.syntheticLab" class="inline spaced"><label>开始延迟（秒） <el-input-number v-model="delay" :min="0" :max="180"/></label><label>持续时间（分钟） <el-input-number v-model="minutes" :min="1" :max="480"/></label></div>
     <el-button v-if="!activity.syntheticLab" class="spaced" :loading="busy" type="primary" @click="create">生成全流程测试活动</el-button>
     <el-button v-if="created" class="spaced" type="success" tag="a" :href="'/?activity='+created.id" target="_blank" rel="noopener">打开测试工作中心</el-button>
     <template v-else>

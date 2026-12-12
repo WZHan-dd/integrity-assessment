@@ -22,6 +22,7 @@ class LocalBallotController {
     private final LocalBallots ballots;
 
     LocalBallotController(LocalBallots ballots){this.ballots=ballots;}
+    record Schedule(int delay,int minutes) {}
     record Proof(String challengeId,String code) {}
     record Submission(String ticket,JsonNode answers) {}
 
@@ -43,8 +44,8 @@ class LocalBallotController {
 
     @PostMapping(ADMIN+"/run")
     @PreAuthorize("hasAuthority('integrity:activity:write') and hasAuthority('integrity:roster:write')")
-    ResponseEntity<ApiResponse<JsonNode>> run(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
-        return privateResponse(ballots.createTest(user,id.toString()));
+    ResponseEntity<ApiResponse<JsonNode>> run(@AuthenticationPrincipal Identity user,@PathVariable UUID id,@RequestBody(required=false) Schedule schedule) {
+        return privateResponse(ballots.createTest(user,id.toString(),schedule==null?0:schedule.delay(),schedule==null?480:schedule.minutes()));
     }
 
     @GetMapping(ADMIN+"/inbox")

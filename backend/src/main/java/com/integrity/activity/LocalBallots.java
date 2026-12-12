@@ -41,16 +41,17 @@ class LocalBallots {
         this.inbox=inbox;
     }
 
-    JsonNode createTest(Identity user,String sourceId) {
+    JsonNode createTest(Identity user,String sourceId,int delay,int minutes) {
+        if(delay<0||delay>180||minutes<1||minutes>480)throw invalid("time","测试开始延迟及持续时间超出范围");
         return tx.execute(status -> {
             var source=activities.find(user.tenant(),sourceId,true);
             if(source.surveyId()==null)throw invalid("survey","请先在活动中保存问卷");
-            var now=java.time.LocalDateTime.now(ZONE).truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+            var now=java.time.LocalDateTime.now(ZONE).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
             var config=json.createObjectNode().put("name","【全流程测试】"+source.name().substring(0,Math.min(180,source.name().length())))
                     .put("description","仅用于合成数据验收，答卷不计入正式调查")
                     .put("surveyId",source.surveyId()).put("surveyVersion",source.surveyVersion())
-                    .put("start",now.minusMinutes(1).toString())
-                    .put("end",now.plusHours(8).toString()).put("otpMinutes",5);
+                    .put("start",now.plusSeconds(delay).toString())
+                    .put("end",now.plusSeconds(delay).plusMinutes(minutes).toString()).put("otpMinutes",5);
             config.putArray("channels").add("短信").add("邮件");
             var people=config.putArray("people");
             for(int i=1;i<=500;i++){

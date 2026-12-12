@@ -5,6 +5,7 @@ import type {Template,Channel} from './messages'
 const root='/admin-api/integrity/activities'
 const templates='/admin-api/integrity/message-templates'
 const path=(id:string)=>root+'/'+encodeURIComponent(id)
+export interface GroupChange {action:'create'|'rename'|'delete'|'move';name?:string;previous?:string;phones?:string[]}
 export interface Operation {actor:string;action:string;summary:string;time:string}
 export interface ImportRow {line:number;person:Contact;error:string}
 export interface SendRequest {
@@ -27,6 +28,7 @@ export const activityApi={
     const base=a.revision?path(a.id):root
     return callApi<Activity>(base+(publish?'/publish':''),publish||!a.revision?'POST':'PUT',withRoster?a:{...a,people:undefined})
   },
+  group:(a:Activity,change:GroupChange)=>callApi<Activity>(path(a.id)+'/groups','PUT',{...change,revision:a.revision}),
   extend:(a:Activity,end:string)=>callApi<Activity>(path(a.id)+'/deadline','PUT',{end,revision:a.revision}),
   check:(a:Activity)=>callApi<null>(root+'/check','POST',a),
   command:(id:string,action:string)=>callApi<Activity|null>(path(id)+'/commands/'+encodeURIComponent(action),'POST'),
