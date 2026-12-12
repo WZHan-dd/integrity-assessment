@@ -38,7 +38,7 @@ class ProviderProtocolTest {
                 else if(exchange.getRequestURI().getPath().endsWith("get_rpt"))result="""
                         {"result":0,"rpts":[
                         {"custid":"0123456789abcdef0123456789abcdef","msgid":9223372036854775807,"mobile":"19960000001","status":0,"errcode":"DELIVRD"},
-                        {"custid":"0123456789abcdef0123456789abcdef","msgid":9223372036854775807,"mobile":"19960000002","status":1,"errcode":"UNDELIV"},
+                        {"custid":"0123456789abcdef0123456789abcdef","msgid":9223372036854775807,"mobile":"19960000002","status":2,"errcode":"UNDELIV"},
                         {"custid":"0123456789abcdef0123456789abcdef","mobile":"19960000003","status":null}]}
                         """;
                 else result="{\"result\":0,\"msgid\":9223372036854775807}";
@@ -72,6 +72,8 @@ class ProviderProtocolTest {
             assertTrue(requests.get(1).contains("19960000001%2C19960000002"));
             assertEquals(DeliveryState.FAILED,adapter.send(envelope(List.of("19960000003"),false)).state());
             assertEquals(DeliveryState.UNKNOWN,adapter.send(envelope(List.of("19960000004"),false)).state());
+            assertEquals("SMS_CONTENT_TOO_LONG",adapter.send(new Envelope("0123456789abcdef0123456789abcdef",
+                    List.of("19960000001"),"","测".repeat(1000),"",false)).reason());
             assertEquals(4,requests.size());
             var receipts=adapter.receipts();
             assertEquals(2,receipts.size());

@@ -31,13 +31,13 @@ public class ActivityService {
 
     ActivityService(JdbcClient db, ObjectMapper json, QuestionnaireValidation validator, QuestionnaireService questionnaires,
                     @Value("${integrity.otp.enabled:false}") boolean otpEnabled,
-                    @Value("${integrity.synthetic-ballots.enabled:false}") boolean syntheticOnly) {
+                    @Value("${integrity.synthetic-ballots.enabled:false}") boolean syntheticOnly,org.springframework.core.env.Environment environment) {
         this.db = db;
         this.json = json;
         this.validator = validator;
         this.questionnaires = questionnaires;
         this.otpEnabled = otpEnabled;
-        this.syntheticOnly = syntheticOnly;
+        this.syntheticOnly = syntheticOnly && Arrays.equals(environment.getActiveProfiles(),new String[]{"local"});
     }
 
     record Row(String id, String slug, String name, String state, int revision, String surveyId,
@@ -162,7 +162,11 @@ public class ActivityService {
             requirePermission(user,"integrity:roster:write");
             people=cleanRoster(input.path("people"));
         } else people=old==null?List.of():people(user.tenant(),id);
-        if(publish)publishCheck(snapshot,config,people.size());
+        if(publish){
+            resolveSchedule(config);
+            publishCheck(snapshot,config,people.size());
+            if(syntheticOnly)config.put("syntheticLab",true);
+        }
         if(old==null){
             db.sql("""
                     INSERT INTO assessment_activity (tenant_id,id,slug,name,survey_id,survey_version,configuration)
@@ -200,8 +204,10 @@ public class ActivityService {
         String id=input.path("surveyId").asString();
         if(id.isBlank()||!input.path("surveyVersion").canConvertToInt())throw invalid("activity-survey","请选择问卷版本");
         if(clean(input.path("name").asString(),200,"activity-name").isBlank())throw invalid("activity-name","请输入活动名称");
+        var settings=config(input);
+        resolveSchedule(settings);
         publishCheck(questionnaire(user.tenant(),id,input.path("surveyVersion").asInt(),false),
-                config(input),cleanRoster(input.path("people")).size());
+                settings,cleanRoster(input.path("people")).size());
     }
 
     private ObjectNode config(JsonNode input){
@@ -210,6 +216,14 @@ public class ActivityService {
                 .put("end",clean(input.path("end").asString(),40,"activity-settings"))
                 .put("otpMinutes",input.path("otpMinutes").asInt(5))
                 .put("wizardStep",Math.max(0,Math.min(3,input.path("wizardStep").asInt(0))));
+        String mode=input.path("startMode").asString("scheduled");
+        if(!Set.of("immediate","scheduled").contains(mode))throw invalid("activity-settings","请选择开始方式");
+        config.put("startMode",mode);
+        if(input.hasNonNull("durationHours")){
+            int hours=input.path("durationHours").asInt(-1);
+            if(hours<1||hours>720)throw invalid("activity-settings","作答时长应为 1 至 720 小时");
+            config.put("durationHours",hours);
+        }
         JsonNode channels=input.path("channels");
         if(!channels.isArray()||channels.size()>2)throw invalid("activity-settings","选择有效邀请渠道");
         Set<String> used=new HashSet<>();
@@ -217,6 +231,14 @@ public class ActivityService {
             throw invalid("activity-settings","选择有效且不重复的邀请渠道");
         config.set("channels",channels);
         return config;
+    }
+
+    private void resolveSchedule(ObjectNode config){
+        var start=config.path("startMode").asString().equals("immediate")
+                ?now().truncatedTo(ChronoUnit.SECONDS):date(config,"start");
+        if(start==null)return;
+        config.put("start",start.toString());
+        if(config.has("durationHours"))config.put("end",start.plusHours(config.path("durationHours").asInt()).toString());
     }
 
     private void publishCheck(ObjectNode survey,JsonNode config,int count){
@@ -270,6 +292,7 @@ public class ActivityService {
         var deadline=date(input,"end");
         if(deadline==null||!deadline.isAfter(previous))throw invalid("end","新截止时间须晚于当前截止时间");
         var config=((ObjectNode)row.config()).deepCopy().put("end",deadline.toString());
+        config.remove("durationHours");
         db.sql("UPDATE assessment_activity SET configuration=:config,revision=revision+1 WHERE tenant_id=:tenant AND id=:id")
                 .param("config",config.toString()).param("tenant",user.tenant()).param("id",id).update();
         audit(user,id,"EXTEND","截止时间（北京时间） "+previous+" → "+deadline);
@@ -453,7 +476,7 @@ public class ActivityService {
             }else if(row.surveyId()!=null)snapshot=questionnaire(user.tenant(),row.surveyId(),row.surveyVersion(),false);
             if(snapshot!=null)out.set("snapshot",snapshot);
             String problem="";
-            if(row.state().equals("DRAFT"))try{publishCheck(snapshot,row.config(),count);}catch(ApiException e){problem=e.getMessage();}
+            if(row.state().equals("DRAFT"))try{var schedule=((ObjectNode)row.config()).deepCopy();resolveSchedule(schedule);publishCheck(snapshot,schedule,count);}catch(ApiException e){problem=e.getMessage();}
             out.put("publishProblem",problem).put("publication",row.publication());
         }
         return out;

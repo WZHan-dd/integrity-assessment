@@ -37,7 +37,7 @@ async function requestCode(){
     const result=await activityApi.requestVerification(slug,phone.value)
     challenge.value=result.challengeId;code.value=''
     countdown.value=result.retryAfterSeconds
-    notice.value='如符合联调条件，验证码将发送到手机。未收到请稍后重试或联系发起方。'
+    notice.value='如符合参与条件，将收到验证码。未收到请稍后重试或联系发起方。'
     clearInterval(timer)
     timer=window.setInterval(()=>{if(--countdown.value<=0)clearInterval(timer)},1000)
   }catch(e){error.value=(e as Error).message}
@@ -88,7 +88,7 @@ async function submit(answers:Record<string,Answer>){
       <p class="muted spaced">开放时间 {{data.start.replace('T',' ')}} · 截止 {{data.end.replace('T',' ')}}（北京时间）</p>
       <el-alert v-if="verified" title="验证码核验成功。正式作答尚未开放，本次核验不会签发资格。" type="success" :closable="false"/>
       <template v-else-if="data.verificationEnabled">
-        <el-alert class="spaced" type="info" :closable="false" :title="synthetic ? '隔离测试 · 请使用合成手机号及合成答卷。' : '此处仅用于已批准号码的验证码联调。正式作答尚未开放。'"/>
+        <el-alert class="spaced" type="info" :closable="false" :title="synthetic ? '测试问卷，请使用测试手机号。' : '此处仅用于已批准号码的验证码联调。正式作答尚未开放。'"/>
         <el-form label-position="top" class="spaced" @submit.prevent="verify">
           <el-form-item label="测试手机号"><el-input v-model.trim="phone" inputmode="tel" maxlength="11" :disabled="busy" @input="challenge='';code=''"/></el-form-item>
           <el-form-item label="短信验证码"><div class="otp-row"><el-input v-model.trim="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" :disabled="!challenge"/><el-button :disabled="!valid||busy||countdown>0" @click="requestCode">{{countdown?countdown+' 秒后重试':'获取验证码'}}</el-button></div></el-form-item>

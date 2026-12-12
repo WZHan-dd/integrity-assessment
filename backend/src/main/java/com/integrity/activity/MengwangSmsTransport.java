@@ -89,6 +89,7 @@ class MengwangSmsTransport implements MessageTransport {
             return Outcome.rejected("SMS_ADDRESS_INVALID",false);
         if(!envelope.attemptId().matches("[0-9a-f]{32}"))return Outcome.rejected("SMS_REQUEST_ID_INVALID",false);
         String content=envelope.text().startsWith(signature)?envelope.text():signature+envelope.text();
+        if(content.codePointCount(0,content.length())>1000)return Outcome.rejected("SMS_CONTENT_TOO_LONG",false);
         if(!encoding.newEncoder().canEncode(content))return Outcome.rejected("SMS_CONTENT_ENCODING_INVALID",false);
         var fields=auth();
         fields.put("mobile",String.join(",",envelope.addresses()));
@@ -126,10 +127,11 @@ class MengwangSmsTransport implements MessageTransport {
         for(var item:response.path("rpts")){
             String attempt=scalar(item.path("custid")),ref=scalar(item.path("msgid")),phone=scalar(item.path("mobile"));
             String status=scalar(item.path("status")),code=scalar(item.path("errcode"));
-            if(status.equals("0")&&!code.isBlank()&&!code.equalsIgnoreCase("DELIVRD"))continue;
-            if(!attempt.matches("[0-9a-f]{32}")||!phone.matches("1[3-9]\\d{9}")||!Set.of("0","1").contains(status)&&
-                    !code.equalsIgnoreCase("DELIVRD"))continue;
-            result.add(new Receipt(attempt,INTEGER.matcher(ref).matches()?ref:null,phone,status.equals("0")||code.equalsIgnoreCase("DELIVRD")));
+            if(!attempt.matches("[0-9a-f]{32}")||!phone.matches("1[3-9]\\d{9}")||!INTEGER.matcher(status).matches())continue;
+            boolean delivered=status.equals("0");
+            if((delivered&&!code.isBlank()&&!code.equalsIgnoreCase("DELIVRD"))
+                    ||(!delivered&&code.equalsIgnoreCase("DELIVRD")))continue;
+            result.add(new Receipt(attempt,INTEGER.matcher(ref).matches()?ref:null,phone,delivered));
         }
         return result;
     }

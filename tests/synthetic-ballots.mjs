@@ -117,6 +117,6 @@ if(command==='run'){
     console.log('服务重启后，统计与导出仍包含合成答卷')
   }else if(command==='browser'){
     console.log('管理端 http://127.0.0.1:'+env.INTEGRITY_WEB_PORT+'/')
-    console.log('从任一已保存问卷的活动进入「全流程测试」，生成独立活动，通过 Mock 收件箱取码。')
+    console.log('按常规流程发布活动，在活动详情的「测试工具」查看模拟短信。')
   }
 }
