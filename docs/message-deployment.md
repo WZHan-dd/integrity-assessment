@@ -1,5 +1,7 @@
 # 消息服务联调与 Linux 部署
 
+> 本文保留接口调研和早期部署记录。现行正式配置、认证和短信流程见 [正式业务部署](production-deployment.md)。
+
 ## 参考工程的可复用部分
 
 本轮只读检查了 [invest 归档](/Users/clovia/ai/invest.zip) 的 `src/sms/mengwang.js`、`src/queue.js`、`src/services/otp.js`、README、Dockerfile、Compose、Caddy 样例和环境变量样例。参考工程的真实部署及发信经历来自使用方反馈。当前环境核验的是代码和说明。

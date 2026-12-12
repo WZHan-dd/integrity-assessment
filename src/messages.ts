@@ -13,7 +13,8 @@ export function smsLength(text:string){
 }
 export const variables=['活动名称','调查说明','截止时间','公共问卷链接']
 export function renderMessage(body:string,a:Activity,origin=location.origin){
-  const values:Record<string,string>={'活动名称':a.name,'调查说明':a.description,'截止时间':a.end.replace('T',' '),'公共问卷链接':origin+'/s/'+(a.slug??a.id),'链接':origin+'/s/'+(a.slug??a.id)}
+  const link=a.publicUrl??origin+'/s/'+(a.slug??a.id)
+  const values:Record<string,string>={'活动名称':a.name,'调查说明':a.description,'截止时间':a.end.replace('T',' '),'公共问卷链接':link,'链接':link}
   return body.replace(/\{([^{}]+)\}/g,(token,key)=>values[key]??token)
 }
 export function simulateRecipients(people:Contact[],channel:Channel):RecipientDelivery[]{

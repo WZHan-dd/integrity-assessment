@@ -103,7 +103,7 @@ async function applyDeadline(){
   finally{deadlineBusy.value=false}
 }
 const tabs=computed(()=>['活动概览','调查问卷','调研对象','消息发送','测评结果'])
-const link=(a:Activity)=>'/s/'+a.slug
+const link=(a:Activity)=>a.publicUrl??'/s/'+a.slug
 const label=(a:Activity)=>({草稿:'info',未开始:'warning',进行中:'success',已结束:'info',已归档:'info'} as const)[status(a)]
 const totalPeople=(a:Activity)=>a.peopleCount??a.people.length
 const time=(value:string)=>value?value.replace('T',' ').slice(0,16):'—'

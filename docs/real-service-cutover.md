@@ -34,6 +34,8 @@
 
 ## 正式运行与本地验收
 
+正式安装和完整配置见 [正式业务部署](production-deployment.md)。
+
 `INTEGRITY_BALLOTS_ENABLED=true` 启用业务层匿名答卷，要求真实梦网及启用验证码。本机联调仅允许获准号码接收验证码和短信；启用本机验收邀请开关后，可向当前活动中选定的授权对象批量发送。正式邀请另需批准并配置 `INTEGRITY_MESSAGES_FORMAL_ENABLED=true`。公网还需安全评审、权限、HTTPS 和运维配置。详见匿名设计。
 
 获批后端可通过 `INTEGRITY_OTP_ENABLED=true` 及 `INTEGRITY_OTP_ROSTER_ENABLED=true` 使验证码按本次活动名单授权。配置要求真实梦网、非 local profile 且关闭联调模式。生产代理应覆盖 `X-Real-IP`，确认设置后才启用 `INTEGRITY_OTP_TRUST_PROXY=true`。边缘和应用限流均生效，应用按来源分别限制申请及验证，本次活动和手机号仍单独检查发送冷却、小时上限与核验状态。业务要求的非名单错误会透露该号码在当前活动的资格，因此上线评审需确认相应风控。

@@ -4,6 +4,7 @@ import com.integrity.questionnaire.QuestionnaireValidation;
 import com.integrity.questionnaire.QuestionnaireService;
 import com.integrity.security.IdentityAdapter.Identity;
 import com.integrity.web.ApiException;
+import java.net.URI;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
@@ -29,6 +30,7 @@ public class ActivityService {
     private final boolean syntheticOnly;
     private final boolean ballotEnabled;
     private final boolean formalMessageEnabled;
+    private final String publicOrigin;
     private final QuestionnaireService questionnaires;
 
     ActivityService(JdbcClient db, ObjectMapper json, QuestionnaireValidation validator, QuestionnaireService questionnaires,
@@ -43,12 +45,29 @@ public class ActivityService {
         boolean canary = environment.getProperty("integrity.sms.local-canary",Boolean.class,false);
         boolean roster = environment.getProperty("integrity.otp.roster-enabled",Boolean.class,false);
         boolean local = environment.matchesProfiles("local");
+        var origin = URI.create(environment.getProperty("integrity.public-origin","http://127.0.0.1:4173"));
+        if(origin.getHost()==null||origin.getRawUserInfo()!=null||origin.getRawQuery()!=null||origin.getRawFragment()!=null
+                || !(origin.getRawPath().isEmpty()||origin.getRawPath().equals("/"))||!Set.of("http","https").contains(origin.getScheme()))
+            throw new IllegalArgumentException("integrity.public-origin must be an HTTP origin");
+        publicOrigin=origin.getScheme()+"://"+origin.getRawAuthority();
+        boolean standalone=environment.getProperty("integrity.standalone.enabled",Boolean.class,false);
+        boolean formal=environment.getProperty("integrity.messages.formal-enabled",Boolean.class,false);
+        if(!local&&standalone){
+            var admin=URI.create(environment.getRequiredProperty("integrity.standalone.origin"));
+            if(!"https".equals(origin.getScheme())||origin.getHost().equalsIgnoreCase(admin.getHost()))
+                throw new IllegalStateException("Standalone production requires a separate HTTPS public survey hostname");
+        }
+        if(!local&&(roster||ballotEnabled||formal)&&!standalone)
+            throw new IllegalStateException("Formal surveys require enabled operator authentication");
+        if(formal&&(local||canary||!ballotEnabled||!roster))
+            throw new IllegalStateException("Formal sending requires production roster verification and ballot intake");
+
         if(ballotEnabled && (!otpEnabled || syntheticOnly
                 || !environment.getProperty("integrity.sms.mode","off").equals("mengwang")
                 || !(local && canary || !local && !canary && roster)))
             throw new IllegalStateException("Business ballots require real SMS verification with an approved runtime mode");
         formalMessageEnabled=ballotEnabled&&(local?MessageChannels.acceptanceInvitationsEnabled(environment)
-                :environment.getProperty("integrity.messages.formal-enabled",Boolean.class,false));
+                :formal);
         this.syntheticOnly = syntheticOnly && Arrays.equals(environment.getActiveProfiles(),new String[]{"local"});
     }
 
@@ -112,6 +131,8 @@ public class ActivityService {
                 .param("tenant",row.tenant()).param("id",row.id()).param("publication",row.publication())
                 .query(String.class).optional().filter(title->!title.isBlank()).orElse("调查问卷");
     }
+
+    String publicLink(String slug){return publicOrigin+"/s/"+slug;}
 
     Optional<Row> publicRow(String slug,boolean lock){
         return db.sql("""
@@ -491,7 +512,7 @@ public class ActivityService {
     private ObjectNode view(Identity user,Row row,boolean detail){
         ObjectNode out=((ObjectNode)row.config()).deepCopy();
         out.remove("editableSurvey");
-        out.put("id",row.id()).put("slug",row.slug()).put("name",row.name()).put("revision",row.revision())
+        out.put("id",row.id()).put("slug",row.slug()).put("publicUrl",publicLink(row.slug())).put("name",row.name()).put("revision",row.revision())
                 .put("surveyId",Objects.toString(row.surveyId(),"")).put("surveyVersion",row.surveyVersion())
                 .put("status",state(row)).put("published",!row.state().equals("DRAFT"))
                 .put("archived",row.state().equals("ARCHIVED")).put("ended",state(row).equals("已结束"));

@@ -2,7 +2,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
-git diff --quiet && git diff --cached --quiet
+test -z "$(git status --porcelain)"
 revision="$(git rev-parse --short HEAD)"
 npm ci
 npm run build
@@ -19,8 +19,12 @@ mkdir -p "$stage/integrity-$revision/web" "$stage/integrity-$revision/install"
 cp "$artifact" "$stage/integrity-$revision/service.jar"
 cp -R dist/. "$stage/integrity-$revision/web/"
 cp deploy/linux/{integrity.env.example,integrity.service,nginx.conf.example,database.sql.example,activate.sh,backup.sh,restore.sh} "$stage/integrity-$revision/install/"
-cp docs/{message-deployment,real-service-cutover}.md "$stage/integrity-$revision/install/"
+cp docs/{production-deployment,message-deployment,real-service-cutover,anonymous-design}.md "$stage/integrity-$revision/install/"
 
+{
+  printf 'commit=%s\n' "$(git rev-parse HEAD)"
+  printf 'release=integrity-%s\n' "$revision"
+} > "$stage/integrity-$revision/VERSION"
 mkdir -p .local/releases
 tar -czf ".local/releases/integrity-$revision.tar.gz" -C "$stage" "integrity-$revision"
 (

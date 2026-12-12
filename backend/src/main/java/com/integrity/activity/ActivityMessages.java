@@ -2,13 +2,11 @@ package com.integrity.activity;
 
 import com.integrity.security.IdentityAdapter.Identity;
 import com.integrity.web.ApiException;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.regex.Pattern;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,16 +27,9 @@ public class ActivityMessages {
     private final ObjectMapper json;
     private final ActivityService activities;
     private final MessageChannels channels;
-    private final String origin;
 
-    ActivityMessages(JdbcClient db,ObjectMapper json,ActivityService activities,MessageChannels channels,
-                     @Value("${integrity.public-origin:http://127.0.0.1:4173}") String origin){
+    ActivityMessages(JdbcClient db,ObjectMapper json,ActivityService activities,MessageChannels channels){
         this.db=db;this.json=json;this.activities=activities;this.channels=channels;
-        URI uri=URI.create(origin);
-        if(uri.getHost()==null||uri.getRawUserInfo()!=null||uri.getRawQuery()!=null||uri.getRawFragment()!=null||
-                !(uri.getRawPath().isEmpty()||uri.getRawPath().equals("/"))||!Set.of("http","https").contains(uri.getScheme()))
-            throw new IllegalArgumentException("integrity.public-origin must be an HTTP origin");
-        this.origin=uri.getScheme()+"://"+uri.getRawAuthority();
     }
 
     List<ObjectNode> templates(Identity user){
@@ -90,7 +81,7 @@ public class ActivityMessages {
                 .orElseThrow(()->new ApiException(404,"消息模板不存在","id"));
     }
 
-    String link(String slug){return origin+"/s/"+slug;}
+    String link(String slug){return activities.publicLink(slug);}
 
     private static void checkVariables(String raw){
         if(TOKEN.matcher(raw).results().anyMatch(m->!VARIABLES.contains(m.group(1))))throw invalid("body","包含未知模板变量");
