@@ -9,7 +9,7 @@ npm run build
 bash scripts/build-service.sh clean package
 artifact=backend/target/integrity-service-0.1.0-SNAPSHOT.jar
 listing=$(jar tf "$artifact")
-if [[ "$listing" == *LocalDevelopmentIdentity.class* || "$listing" == *LocalMockMessageTransport.class* || "$listing" == *LocalBallotController.class* || "$listing" == *LocalBallots.class* || "$listing" == *LocalMockInbox.class* ]]; then
+if [[ "$listing" == *LocalDevelopmentIdentity.class* || "$listing" == *LocalMockMessageTransport.class* || "$listing" == *LocalBallotController.class* || "$listing" == *LocalBallots.class* || "$listing" == *LocalMockInbox.class* || "$listing" == *LocalSmsCanary.class* ]]; then
   printf '拒绝打包包含本地适配器的制品\n' >&2
   exit 1
 fi

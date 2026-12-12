@@ -46,11 +46,19 @@ final class BallotValidation {
         return all;
     }
 
-    static void validate(JsonNode survey, JsonNode answers) {
+    static boolean eligible(JsonNode survey,String question,JsonNode answers){
+        var effective=new HashMap<String,JsonNode>();
+        for(var key:answers.propertyNames())effective.put(key,answers.get(key));
+        return survey.path("rules").valueStream().noneMatch(rule->action(rule,"显示")
+                &&rule.path("target").asString().equals(question)&&!matches(rule,effective));
+    }
+
+    static Set<String> validate(JsonNode survey, JsonNode answers) {
         if (!(answers instanceof ObjectNode fields)) throw invalid("answers","答卷应包含题目及答案");
         var questions = survey.path("questions");
         List<JsonNode> rules = survey.path("rules").valueStream().toList();
         var effective = new HashMap<String,JsonNode>();
+        var reached = new HashSet<String>();
         var positions = new HashMap<String,Integer>();
         for (int i=0; i<questions.size(); i++) positions.put(questions.path(i).path("id").asString(),i);
         for (int i=0; i<questions.size(); i++) {
@@ -58,6 +66,7 @@ final class BallotValidation {
             var id = question.path("id").asString();
             if (rules.stream().anyMatch(rule -> action(rule,"显示") && rule.path("target").asString().equals(id)
                     && !matches(rule,effective))) continue;
+            reached.add(id);
             var value = fields.get(id);
             if (value == null) {
                 if (question.path("required").asBoolean() && !question.path("type").asString().equals("说明文字"))
@@ -75,6 +84,7 @@ final class BallotValidation {
         for (String id : fields.propertyNames()) {
             if (!effective.containsKey(id)) throw invalid(id,"答卷包含隐藏、跳过或不存在的题目");
         }
+        return reached;
     }
 
     private static boolean action(JsonNode rule,String action) { return action.equals(rule.path("action").asString()); }

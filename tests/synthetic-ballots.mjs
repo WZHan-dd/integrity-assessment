@@ -61,8 +61,7 @@ if(command==='run'){
     if(expired)sql("UPDATE activity_verification_challenge SET expires_at=CURRENT_TIMESTAMP(6) WHERE challenge_id='"+challengeId+"'")
     return challengeId
   }
-  const missing=await good('POST',pub+'/otp/request',{phone:'19960009999'},'')
-  assert.equal((await api('POST',pub+'/synthetic/qualify',{challengeId:missing.challengeId,code:'123456'},'')).status,422)
+  assert.equal((await api('POST',pub+'/otp/request',{phone:'19960009999'},'')).status,422)
   await new Promise(resolve=>setTimeout(resolve,600))
   const challenge=await issue('19960000001')
   assert.equal((await api('POST',pub+'/synthetic/qualify',{challengeId:challenge,code:'999999'},'')).status,422)
@@ -116,6 +115,21 @@ if(command==='run'){
     assert.match(JSON.stringify(await good('GET',result+'/export')),/合成建议/)
     console.log('服务重启后，统计与导出仍包含合成答卷')
   }else if(command==='browser'){
+    const q=await good('POST',root+'/questionnaires',{name:'廉洁测评合成验收问卷',description:'仅填写虚构内容',questions:[
+      {...question('risk','单选题','有无遇到不规范行为？',true,['有','无']),focusOptions:['risk0']},
+      {...question('areas','多选题','哪些环节值得关注？',true,['流程','沟通','反馈']),focusOptions:['areas0','areas1']},
+      question('follow','多行文本','请补充匿名情况',false),
+      question('suggest','多行文本','其他建议',false),
+    ],rules:[{id:'review-display',action:'显示',anchor:'',target:'follow',relation:'且',conditions:[
+      {questionId:'risk',optionId:'risk0',operator:'选择了'}
+    ]}]})
+    const fixture=await good('POST',root+'/activities/publish',{name:'廉洁测评合成验收活动',description:'供本地独立体验',
+      surveyId:q.id,surveyVersion:q.version,startMode:'immediate',durationHours:24,channels:['短信','邮件'],
+      people:Array.from({length:6},(_,i)=>({name:'合成对象 '+(i+1),phone:'1996000000'+(i+1),email:'test'+(i+1)+'@example.invalid',group:''}))})
+    const origin='http://127.0.0.1:'+env.INTEGRITY_WEB_PORT
+    console.log('合成验收问卷 '+origin+'/s/'+fixture.slug)
+    console.log('模拟短信 '+origin+'/?activity='+fixture.id+'&panel=sms')
+    console.log('测评结果 '+origin+'/?activity='+fixture.id+'&panel=results')
     console.log('管理端 http://127.0.0.1:'+env.INTEGRITY_WEB_PORT+'/')
     console.log('按常规流程发布活动，在活动详情的「测试工具」查看模拟短信。')
   }

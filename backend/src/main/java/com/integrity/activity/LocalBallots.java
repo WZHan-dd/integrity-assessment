@@ -104,6 +104,8 @@ class LocalBallots {
         });
     }
 
+    String testStatus(String slug,String challenge){return verification.testStatus(slug,challenge);}
+
     boolean available(String slug) {
         return activities.publicRow(slug,false).filter(a -> a.config().path("syntheticLab").asBoolean()&&state(a).equals("进行中")).isPresent();
     }
@@ -122,7 +124,14 @@ class LocalBallots {
                     """).param("slug",slug).param("digest",digest(ticket)).update();
             return new Issued(ticket,publicSurvey(snapshot(activity)));
         });
-        if (issued==null) throw invalid("code","验证码无法核验，请检查后重试");
+        if (issued==null) throw invalid("code",switch(verification.testStatus(slug,challenge)){
+            case "EXPIRED"->"验证码已过期，请重新获取";
+            case "PENDING"->"验证码正在发送，请稍后核验";
+            case "FAILED"->"验证码发送失败，请重新获取";
+            case "LOCKED"->"验证码错误次数过多，请重新获取";
+            case "VERIFIED"->"该验证码已使用";
+            default->"验证码错误，请核对后重试";
+        });
         return issued;
     }
 
@@ -141,10 +150,11 @@ class LocalBallots {
             if (!state(activity).equals("进行中")) throw conflict("activity","活动未开始或已结束");
             BallotValidation.validate(snapshot(activity),answers);
             db.sql("""
-                    INSERT INTO synthetic_ballot(tenant_id,activity_id,publication_no,id,answers)
-                    VALUES(:tenant,:id,:publication,:ballot,:answers)
+                    INSERT INTO synthetic_ballot(tenant_id,activity_id,publication_no,id,answers,submitted_day)
+                    VALUES(:tenant,:id,:publication,:ballot,:answers,:day)
                     """).param("tenant",activity.tenant()).param("id",activity.id()).param("publication",activity.publication())
-                    .param("ballot",UUID.randomUUID().toString()).param("answers",answers.toString()).update();
+                    .param("ballot",UUID.randomUUID().toString()).param("answers",answers.toString())
+                    .param("day",java.time.LocalDate.now(ZONE)).update();
             db.sql("UPDATE synthetic_eligibility SET consumed=TRUE WHERE activity_slug=:slug AND digest=:digest")
                     .param("slug",slug).param("digest",digest).update();
         });
@@ -173,15 +183,34 @@ class LocalBallots {
     }
 
     record Bucket(String option,long count) {}
-    record Item(String id,String title,String type,long answered,List<Bucket> distribution,Map<String,List<Bucket>> matrix,Double average) {}
-    record Summary(long submitted,int initialRoster,List<Item> questions) {}
-    record DetailField(String title,JsonNode value) {}
+    record Item(String id,String title,String type,long eligible,long reached,long answered,List<Bucket> distribution,Map<String,List<Bucket>> matrix,Double average) {}
+    record Focus(String questionId,String question,String option,long count,long answered) {}
+    record Day(String date,long count) {}
+    record Channel(String channel,long tasks,long accepted,long delivered,long failed) {}
+    record Summary(long submitted,int initialRoster,String start,String end,long verified,List<Day> trend,List<Channel> messages,
+                   List<Item> questions,List<Focus> focus,long focusedBallots) {}
+    record DetailField(String questionId,String title,JsonNode value,List<String> focus,String type) {}
 
-    Summary summary(Identity user,String id) {
+    private static boolean selected(JsonNode value,String id){
+        return value!=null&&(value.isArray()?value.valueStream().anyMatch(v->v.asString().equals(id)):value.isString()&&value.asString().equals(id));
+    }
+
+    record Report(Summary summary,List<List<DetailField>> details) {}
+
+    @org.springframework.transaction.annotation.Transactional(readOnly=true)
+    public Report report(Identity user,String id){
+        return new Report(summary(user,id),details(user,id));
+    }
+
+    @org.springframework.transaction.annotation.Transactional(readOnly=true)
+    public Summary summary(Identity user,String id) {
         var a=activities.find(user.tenant(),id,false);
         var survey=snapshot(a);
         var ballots=ballots(a);
         var items=new ArrayList<Item>();
+        var paths=ballots.stream().map(ballot->BallotValidation.validate(survey,ballot)).toList();
+        var focus=new ArrayList<Focus>();
+        var flagged=new HashSet<Integer>();
         for (var q : survey.path("questions")) {
             String qid=q.path("id").asString(), type=q.path("type").asString();
             if (type.equals("说明文字")) continue;
@@ -205,9 +234,37 @@ class LocalBallots {
                 }
                 default -> { }
             }
-            items.add(new Item(qid,q.path("title").asString(),type,values.size(),distribution,matrix,average));
+            var title=q.path("title").asString();
+            for(var option:options){
+                if(q.path("focusOptions").valueStream().noneMatch(v->v.asString().equals(option.id())))continue;
+                long count=0;
+                for(int i=0;i<ballots.size();i++)if(selected(ballots.get(i).get(qid),option.id())){count++;flagged.add(i);}
+                focus.add(new Focus(qid,title,option.label(),count,values.size()));
+            }
+            long eligible=ballots.stream().filter(row->BallotValidation.eligible(survey,qid,row)).count();
+            long reached=paths.stream().filter(path->path.contains(qid)).count();
+            items.add(new Item(qid,title,type,eligible,reached,values.size(),distribution,matrix,average));
         }
-        return new Summary(ballots.size(),publication(a,"initial_roster").size(),items);
+        var trend=db.sql("""
+                SELECT submitted_day,COUNT(*) FROM synthetic_ballot
+                WHERE tenant_id=:tenant AND activity_id=:id AND publication_no=:n GROUP BY submitted_day ORDER BY submitted_day
+                """).param("tenant",a.tenant()).param("id",a.id()).param("n",a.publication())
+                .query((rs,i)->new Day(rs.getString(1),rs.getLong(2))).list();
+        var channels=db.sql("""
+                SELECT b.channel,COUNT(*),SUM(t.state='ACCEPTED'),SUM(t.state='RECEIPT'),
+                       SUM(t.state IN ('FAILED','REJECTED','UNDELIVERED'))
+                FROM activity_message_task t JOIN activity_message_batch b
+                  ON (t.tenant_id,t.activity_id,t.batch_id)=(b.tenant_id,b.activity_id,b.id)
+                JOIN activity_message_request r ON (r.tenant_id,r.activity_id,r.request_id)=(b.tenant_id,b.activity_id,b.request_id)
+                WHERE t.tenant_id=:tenant AND t.activity_id=:id AND r.kind IN ('FORMAL','RETRY')
+                GROUP BY b.channel
+                """).param("tenant",a.tenant()).param("id",a.id())
+                .query((rs,i)->new Channel(rs.getString(1),rs.getLong(2),rs.getLong(3),rs.getLong(4),rs.getLong(5))).list();
+        long verified=db.sql("""
+                SELECT COUNT(*) FROM activity_verification_challenge WHERE tenant_id=:tenant AND activity_id=:id AND state='VERIFIED'
+                """).param("tenant",a.tenant()).param("id",a.id()).query(Long.class).single();
+        return new Summary(ballots.size(),publication(a,"initial_roster").size(),a.config().path("start").asString(),
+                a.config().path("end").asString(),verified,trend,channels,items,focus,flagged.size());
     }
 
     List<List<DetailField>> details(Identity user,String id) {
@@ -217,7 +274,12 @@ class LocalBallots {
             var fields=new ArrayList<DetailField>();
             for (var q : questions) {
                 var value=ballot.get(q.path("id").asString());
-                if (value!=null) fields.add(new DetailField(q.path("title").asString(),labels(q,value)));
+                if(value!=null){
+                    var focus=BallotValidation.options(q).stream().filter(option->selected(value,option.id())
+                            &&q.path("focusOptions").valueStream().anyMatch(ref->ref.asString().equals(option.id())))
+                            .map(BallotValidation.Option::label).toList();
+                    fields.add(new DetailField(q.path("id").asString(),q.path("title").asString(),labels(q,value),focus,q.path("type").asString()));
+                }
             }
             return List.copyOf(fields);
         }).toList();

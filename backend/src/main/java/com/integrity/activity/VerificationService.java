@@ -34,19 +34,21 @@ class VerificationService {
     private final SecretKeySpec key;
     private final String template;
     private final boolean syntheticOnly;
+    private final org.springframework.beans.factory.ObjectProvider<VerificationDeliveryObserver> deliveryObserver;
     private final ThreadPoolExecutor sender=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(16), task->new Thread(task,"integrity-otp-sender"),new ThreadPoolExecutor.AbortPolicy());
 
     VerificationService(JdbcClient db,TransactionTemplate tx,ActivityService activities,MessageChannels channels,MessageDispatch dispatch,
                         @Value("${integrity.otp.key}") String secret,
                         @Value("${integrity.otp.template:}") String configuredTemplate,
-                        @Value("${integrity.synthetic-ballots.enabled:false}") boolean syntheticOnly){
+                        @Value("${integrity.synthetic-ballots.enabled:false}") boolean syntheticOnly,org.springframework.beans.factory.ObjectProvider<VerificationDeliveryObserver> deliveryObserver){
         String template=configuredTemplate.isBlank()?"您的廉洁测评验证码是 {code}，请勿转发。":configuredTemplate;
         if(!secret.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("OTP key must be 32 random bytes in hex");
         this.db=db;this.tx=tx;this.activities=activities;this.channels=channels;this.dispatch=dispatch;
         if(template.length()>300||!template.matches("[^{}]*\\{code\\}[^{}]*"))throw new IllegalArgumentException("OTP template must contain exactly one code variable");
         this.template=template;
         this.syntheticOnly=syntheticOnly;
+        this.deliveryObserver=deliveryObserver;
         key=new SecretKeySpec(HexFormat.of().parseHex(secret),"HmacSHA256");
     }
 
@@ -63,7 +65,10 @@ class VerificationService {
         Ticket t=tx.execute(ignored->reserve(slug,normalized,challenge));
         if(t!=null){
             try{sender.execute(()->send(t,normalized));}
-            catch(RejectedExecutionException full){finish(t.challenge(),false);}
+            catch(RejectedExecutionException full){
+                deliveryObserver.ifAvailable(observer->observer.observe(MessageTransport.Outcome.rejected("SMS_QUEUE_BUSY",true)));
+                finish(t.challenge(),false);
+            }
         }
         return new RequestResult(challenge,60);
     }
@@ -71,10 +76,16 @@ class VerificationService {
     private Ticket reserve(String slug,String phone,String challenge){
         Row a=activities.publicRow(slug,true).orElse(null);
         var active=channels.selected("SMS").orElse(null);
-        if(a==null||(syntheticOnly&&!a.config().path("syntheticLab").asBoolean())||!state(a).equals("进行中")||active==null||!channels.canary("SMS",phone))return null;
+        if(a==null||(syntheticOnly&&!a.config().path("syntheticLab").asBoolean())||!state(a).equals("进行中")||active==null){
+            if(syntheticOnly)throw invalid("phone","当前调查尚未开始、已结束或短信暂不可用");
+            return null;
+        }
         boolean eligible=db.sql("SELECT EXISTS(SELECT 1 FROM activity_recipient WHERE tenant_id=:tenant AND activity_id=:id AND phone=:phone)")
                 .param("tenant",a.tenant()).param("id",a.id()).param("phone",phone).query(Boolean.class).single();
-        if(!eligible)return null;
+        if(!eligible||!channels.canary("SMS",phone)){
+            if(syntheticOnly)throw invalid("phone",eligible?"此号码未启用模拟短信":"手机号不在当前活动名单中");
+            return null;
+        }
         String phoneKey=hmac("PHONE\n"+a.tenant()+"\n"+a.id()+"\n"+phone);
         Instant now=Instant.now();
         var current=db.sql("""
@@ -84,7 +95,11 @@ class VerificationService {
                 .query((rs,i)->new Previous(rs.getTimestamp(1).toInstant(),rs.getTimestamp(2).toInstant(),rs.getInt(3),rs.getString(4))).optional();
         Instant start=current.map(Previous::start).filter(window->window.plusSeconds(3600).isAfter(now)).orElse(now);
         int count=start.equals(now)?0:current.map(Previous::count).orElse(0);
-        if(count>=5||current.filter(prev->prev.sent().plusSeconds(60).isAfter(now)||prev.state().equals("VERIFIED")).isPresent())return null;
+        if(count>=5||current.filter(prev->prev.sent().plusSeconds(60).isAfter(now)||prev.state().equals("VERIFIED")).isPresent()){
+            if(syntheticOnly)throw invalid("phone",current.filter(p->p.state().equals("VERIFIED")).isPresent()
+                    ?"此号码已通过核验，请继续填写或联系发起方":"获取验证码过于频繁，请至少等待 60 秒再试");
+            return null;
+        }
         String code=String.format(Locale.ROOT,"%06d",CSPRNG.nextInt(1_000_000));
         int minutes=Math.max(1,Math.min(15,a.config().path("otpMinutes").asInt(5)));
         db.sql("""
@@ -117,12 +132,20 @@ class VerificationService {
                 WHERE v.challenge_id=:id AND v.state='PENDING' AND v.expires_at>CURRENT_TIMESTAMP(6)
                 """).param("id",ticket.challenge()).query(String.class).optional();
         if(slug.flatMap(s->activities.publicRow(s,false)).filter(a->state(a).equals("进行中")).isEmpty()){finish(ticket.challenge(),false);return;}
-        if(!dispatch.gate("SMS",ticket.transport().interval().toMillis())){finish(ticket.challenge(),false);return;}
+        if(!dispatch.gate("SMS",ticket.transport().interval().toMillis())){
+            deliveryObserver.ifAvailable(observer->observer.observe(MessageTransport.Outcome.rejected("SMS_RATE_LIMIT",true)));
+            finish(ticket.challenge(),false);
+            return;
+        }
         try{
             var result=ticket.transport().send(new MessageTransport.Envelope(ticket.challenge().replace("-",""),java.util.List.of(phone),"",
                     template.replace("{code}",ticket.code()),"",true));
+            deliveryObserver.ifAvailable(observer->observer.observe(result));
             finish(ticket.challenge(),java.util.Set.of(MessageTransport.DeliveryState.ACCEPTED,MessageTransport.DeliveryState.UNKNOWN).contains(result.state()));
-        }catch(RuntimeException unexpected){finish(ticket.challenge(),false);}
+        }catch(RuntimeException unexpected){
+            deliveryObserver.ifAvailable(observer->observer.observe(MessageTransport.Outcome.unknown("SMS_RESPONSE_UNKNOWN")));
+            finish(ticket.challenge(),false);
+        }
     }
 
     private void finish(String challenge,boolean active){
@@ -131,6 +154,16 @@ class VerificationService {
                     code_digest=CASE WHEN :active THEN code_digest ELSE NULL END
                 WHERE challenge_id=:challenge AND state='PENDING'
                 """).param("state",active?"ACTIVE":"FAILED").param("active",active).param("challenge",challenge).update();
+    }
+
+    String testStatus(String slug,String challenge){
+        return db.sql("""
+                SELECT CASE WHEN v.expires_at<=CURRENT_TIMESTAMP(6) THEN 'EXPIRED' ELSE v.state END
+                FROM activity_verification_challenge v JOIN assessment_activity a
+                  ON (v.tenant_id,v.activity_id)=(a.tenant_id,a.id)
+                WHERE a.slug=:slug AND v.challenge_id=:challenge
+                  AND JSON_EXTRACT(a.configuration,'$.syntheticLab')=TRUE
+                """).param("slug",slug).param("challenge",challenge).query(String.class).optional().orElse("UNAVAILABLE");
     }
 
     boolean verify(String slug,String challenge,String code){

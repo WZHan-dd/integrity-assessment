@@ -31,13 +31,24 @@ onMounted(()=>{
 })
 onUnmounted(()=>{clearInterval(timer);clearInterval(statusTimer)})
 async function requestCode(){
-  if(!valid.value||busy.value||countdown.value>0)return
+  if(busy.value||countdown.value>0)return
+  if(!valid.value){error.value='请输入正确的 11 位手机号';return}
   busy.value=true;error.value='';notice.value=''
   try{
     const result=await activityApi.requestVerification(slug,phone.value)
     challenge.value=result.challengeId;code.value=''
     countdown.value=result.retryAfterSeconds
-    notice.value='如符合参与条件，将收到验证码。未收到请稍后重试或联系发起方。'
+    notice.value='请求已提交。请查看手机短信，未收到请稍后重试。'
+    if(import.meta.env.DEV&&synthetic.value){
+      notice.value='正在发送验证码…'
+      for(let attempt=0;attempt<12;attempt++){
+        const status=await callApi<{state:string}>(syntheticRoute+'otp-state?challenge='+encodeURIComponent(challenge.value))
+        if(status.state==='ACTIVE'){notice.value='验证码已发送，请在模拟短信中查看。';break}
+        if(status.state!=='PENDING'){notice.value='';error.value='发送验证码失败，请稍后重新获取。';break}
+        await new Promise(resolve=>setTimeout(resolve,300))
+      }
+      if(notice.value==='正在发送验证码…')notice.value='尚未确认发送，请稍后查看模拟短信。'
+    }
     clearInterval(timer)
     timer=window.setInterval(()=>{if(--countdown.value<=0)clearInterval(timer)},1000)
   }catch(e){error.value=(e as Error).message}
@@ -91,7 +102,7 @@ async function submit(answers:Record<string,Answer>){
         <el-alert class="spaced" type="info" :closable="false" :title="synthetic ? '测试问卷，请使用测试手机号。' : '此处仅用于已批准号码的验证码联调。正式作答尚未开放。'"/>
         <el-form label-position="top" class="spaced" @submit.prevent="verify">
           <el-form-item label="测试手机号"><el-input v-model.trim="phone" inputmode="tel" maxlength="11" :disabled="busy" @input="challenge='';code=''"/></el-form-item>
-          <el-form-item label="短信验证码"><div class="otp-row"><el-input v-model.trim="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" :disabled="!challenge"/><el-button :disabled="!valid||busy||countdown>0" @click="requestCode">{{countdown?countdown+' 秒后重试':'获取验证码'}}</el-button></div></el-form-item>
+          <el-form-item label="短信验证码"><div class="otp-row"><el-input v-model.trim="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" :disabled="!challenge"/><el-button :disabled="busy||countdown>0" @click="requestCode">{{countdown?countdown+' 秒后重试':'获取验证码'}}</el-button></div></el-form-item>
           <el-alert v-if="notice" :title="notice" type="info" :closable="false"/>
           <el-alert v-if="error" :title="error" type="error" :closable="false"/>
           <el-button type="primary" class="full" native-type="submit" :loading="busy" :disabled="!challenge||code.length!==6">核验验证码</el-button>

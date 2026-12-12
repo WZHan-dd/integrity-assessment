@@ -37,12 +37,17 @@ function copy(){
 function remove(){draft.value.questions.splice(selected.value,1);selected.value=Math.max(0,Math.min(selected.value,draft.value.questions.length-1))}
 const hasOptions=(q:Question)=>['单选题','多选题','下拉选择题','矩阵单选题'].includes(q.type)
 function changeType(q:Question,type:Question['type']){
+  q.focusOptions=[]
   q.type=type
   q.optionIds=choices(q).map(()=>uid())
   if(type==='说明文字')q.required=false
 }
 function addOption(q:Question){q.optionIds=choices(q).map(o=>o.id);q.options.push('');q.optionIds.push(uid())}
-function removeOption(q:Question,i:number){q.optionIds=choices(q).map(o=>o.id);q.optionIds.splice(i,1);q.options.splice(i,1)}
+function markFocus(q:Question,i:number,on:boolean){
+  const id=choices(q)[i].id
+  q.focusOptions=on?[...new Set([...(q.focusOptions??[]),id])]:(q.focusOptions??[]).filter(value=>value!==id)
+}
+function removeOption(q:Question,i:number){markFocus(q,i,false);q.optionIds=choices(q).map(o=>o.id);q.optionIds.splice(i,1);q.options.splice(i,1)}
 async function scroll(field:string){
   await nextTick()
   const target=document.querySelector<HTMLElement>('[data-field="'+field+'"]')
@@ -111,7 +116,7 @@ function preview(mode:'mobile'|'desktop'){
           </div>
           <template v-if="hasOptions(current)">
             <div class="field-label" data-field="options" :class="{'issue-focus':focus==='options'}">选项</div>
-            <div v-for="(_,i) in current.options" :key="i" class="inline option-row"><el-input v-model="current.options[i]" :aria-label="'选项 '+(i+1)"/><el-button @click="removeOption(current,i)" aria-label="删除选项">−</el-button></div>
+            <div v-for="(_,i) in current.options" :key="i" class="inline option-row"><el-input v-model="current.options[i]" :aria-label="'选项 '+(i+1)"/><el-checkbox v-if="['单选题','多选题','下拉选择题'].includes(current.type)" :model-value="current.focusOptions?.includes(choices(current)[i].id)" @change="(v:unknown)=>markFocus(current,i,!!v)">重点关注</el-checkbox><el-button @click="removeOption(current,i)" aria-label="删除选项">−</el-button></div>
             <el-button link type="primary" @click="addOption(current)">添加选项</el-button>
             <template v-if="current.type==='多选题'">
               <el-form-item label="最多选择（留空表示不限）"><el-input-number v-model="current.maxChoices" :min="1" :max="current.options.length" :controls="false"/></el-form-item>

@@ -26,6 +26,8 @@ public class MessageChannels {
 
     void authorize(MessageTransport transport, boolean test, Collection<String> targets) {
         if (transport.mode().equals("MOCK")) return;
+        if(settings.getProperty("integrity.sms.local-canary",Boolean.class,false))
+            throw new ApiException(403,"本地真实短信联调仅允许单条验证码，邀请发送已关闭","channel");
         if (!test && !settings.getProperty("integrity.messages.formal-enabled", Boolean.class, false))
             throw new ApiException(403, "真实正式群发开关未启用", "channel");
         if (test && targets.stream().anyMatch(address -> !canary(transport.channel(), address)))

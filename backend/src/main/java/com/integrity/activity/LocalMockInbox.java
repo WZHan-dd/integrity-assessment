@@ -10,14 +10,14 @@ import org.springframework.stereotype.Component;
 @Profile("local")
 @ConditionalOnProperty(name="integrity.synthetic-ballots.enabled",havingValue="true")
 class LocalMockInbox {
-    record Message(String phone,String text,Instant until) {}
+    record Message(String phone,String text,Instant receivedAt,Instant until) {}
     private final Map<String,Message> messages=new LinkedHashMap<>();
 
     synchronized void accept(MessageTransport.Envelope item) {
         if (!item.verification()) return;
         purge();
         if (messages.size()>=1000) messages.remove(messages.keySet().iterator().next());
-        messages.put(item.attemptId(),new Message(item.addresses().get(0),item.text(),Instant.now().plusSeconds(900)));
+        messages.put(item.attemptId(),new Message(item.addresses().get(0),item.text(),Instant.now(),Instant.now().plusSeconds(900)));
     }
 
     synchronized Optional<Message> read(String challenge) {

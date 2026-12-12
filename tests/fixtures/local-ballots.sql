@@ -11,5 +11,6 @@ CREATE TABLE synthetic_ballot (
   publication_no INT NOT NULL,
   id CHAR(36) NOT NULL,
   answers JSON NOT NULL,
+  submitted_day DATE NOT NULL,
   PRIMARY KEY (tenant_id,activity_id,publication_no,id)
 );

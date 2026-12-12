@@ -31,6 +31,11 @@ class LocalBallotController {
         return privateResponse(Map.of("available",ballots.available(slug.toString())));
     }
 
+    @GetMapping(PUBLIC+"otp-state")
+    ResponseEntity<ApiResponse<Map<String,String>>> otpState(@PathVariable UUID slug,@RequestParam UUID challenge) {
+        return privateResponse(Map.of("state",ballots.testStatus(slug.toString(),challenge.toString())));
+    }
+
     @PostMapping(PUBLIC+"qualify")
     ResponseEntity<ApiResponse<LocalBallots.Issued>> qualify(@PathVariable UUID slug,@RequestBody Proof proof) {
         return privateResponse(ballots.issue(slug.toString(),proof.challengeId(),proof.code()));
@@ -71,6 +76,12 @@ class LocalBallotController {
     @PreAuthorize("hasAuthority('integrity:results:detail')")
     ResponseEntity<ApiResponse<List<List<LocalBallots.DetailField>>>> details(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
         return privateResponse(ballots.details(user,id.toString()));
+    }
+
+    @GetMapping(ADMIN+"/export-report")
+    @PreAuthorize("hasAuthority('integrity:results:summary') and hasAuthority('integrity:results:export')")
+    ResponseEntity<ApiResponse<LocalBallots.Report>> report(@AuthenticationPrincipal Identity user,@PathVariable UUID id) {
+        return privateResponse(ballots.report(user,id.toString()));
     }
 
     @GetMapping(ADMIN+"/export")

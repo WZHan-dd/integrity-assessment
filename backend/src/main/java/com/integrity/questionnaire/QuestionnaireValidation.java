@@ -178,6 +178,11 @@ public class QuestionnaireValidation {
                 require(optionIds.containsAll(exclusive), at + "exclusiveOptions", "互斥选项不存在");
             }
         }
+        if(node.hasNonNull("focusOptions")){
+            var focus=strings(node.path("focusOptions"),at+"focusOptions",80,128,false);
+            require(focus.isEmpty()||Set.of("单选题","多选题","下拉选择题","判断题","评分题").contains(type)
+                    &&optionIds.containsAll(focus)&&unique(focus),at+"focusOptions","重点关注选项无效");
+        }
         return new Question(id, type, i, node.path("required").asBoolean(), Set.copyOf(optionIds), limit, exclusive);
     }
 

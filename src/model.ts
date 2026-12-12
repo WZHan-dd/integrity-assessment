@@ -1,7 +1,7 @@
 import type {RecipientDelivery} from './messages'
 export const types = ['单选题','多选题','判断题','评分题','矩阵单选题','下拉选择题','单行文本','多行文本','说明文字','数字题'] as const
 export type Answer = string | number | string[] | Record<string,string>
-export interface Question { id:string; type:typeof types[number]; title:string; required:boolean; options:string[]; scoreMin?:number; scoreMax?:number; maxChoices?:number; exclusiveOptions?:string[]; optionIds?:string[]; rows:string[]; source:string; equals:string; jump:string; jumpValue:string }
+export interface Question { id:string; type:typeof types[number]; title:string; required:boolean; options:string[]; scoreMin?:number; scoreMax?:number; maxChoices?:number; exclusiveOptions?:string[]; focusOptions?:string[]; optionIds?:string[]; rows:string[]; source:string; equals:string; jump:string; jumpValue:string }
 export interface Survey { id:string; name:string; description:string; version:number; questions:Question[]; sourceMaterial?:{text:string; label:string; note?:string}; rules?:Rule[] }
 export interface Contact { name:string; phone:string; email:string; group:string }
 export interface Activity { id:string; name:string; description:string; surveyId:string; snapshot?:Survey; slug?:string; revision?:number; surveyVersion?:number; peopleCount?:number; publishProblem?:string; publication?:number; hasFormalBatch?:boolean; status?:ActivityStatus; allowed?:ActivityPermissions; snapshotHistory?:{survey:Survey; people:Contact[]; publishedAt:string}[]; people:Contact[]; start:string; end:string; channels:string[]; published:boolean; archived:boolean; ended?:boolean; otpMinutes?:number; trialKey?:string; wizardStep?:number; startMode?:'immediate'|'scheduled'; durationHours?:number; syntheticLab?:boolean; groups?:string[] }
