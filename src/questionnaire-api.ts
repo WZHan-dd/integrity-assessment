@@ -12,7 +12,10 @@ export async function callApi<T>(url:string,method='GET',body?:unknown):Promise<
       headers:body===undefined?undefined:{'Content-Type':'application/json'},
       body:body===undefined?undefined:JSON.stringify(body),
     })
-  }catch{throw new QuestionnaireError('业务服务连接失败，请检查后端后重试')}
+  }catch(error){
+    if(error instanceof DOMException&&error.name==='TimeoutError')throw new QuestionnaireError('请求超时，请刷新确认操作结果后再重试')
+    throw new QuestionnaireError('无法连接当前管理端，请确认网络连接及管理端地址后重试')
+  }
   const result=await response.json().catch(()=>null)
   if(response.status===401&&url.startsWith('/admin-api/integrity/')&&!url.includes('/auth/'))
     window.dispatchEvent(new Event('integrity-auth-expired'))

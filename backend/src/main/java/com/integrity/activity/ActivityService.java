@@ -425,14 +425,14 @@ public class ActivityService {
     }
 
     List<RowResult> preview(Identity user,String id,RosterImport data){
-        if(id!=null)draft(find(user.tenant(),id,false));
+        if(id!=null)checkRosterImport(find(user.tenant(),id,false),data.replace());
         return validateRows(data,id==null||data.replace()?List.of():people(user.tenant(),id));
     }
 
     @Transactional
     ObjectNode importRoster(Identity user,String id,RosterImport data){
         Row current=find(user.tenant(),id,true);
-        draft(current);
+        checkRosterImport(current,data.replace());
         if(data.replace()&&!Objects.equals(data.revision(),current.revision()))throw conflict("revision","名单已变更，请刷新后再覆盖");
         List<Person> existing=data.replace()?List.of():people(user.tenant(),id);
         List<RowResult> rows=validateRows(data,existing);
@@ -443,6 +443,11 @@ public class ActivityService {
         revise(user,id);
         audit(user,id,data.replace()?"IMPORT_REPLACE":"IMPORT_APPEND","导入 "+accepted.size()+" 人，错误 "+(rows.size()-accepted.size())+" 行");
         return get(user,id).set("importRows",json.valueToTree(rows));
+    }
+
+    private static void checkRosterImport(Row row,boolean replace){
+        if(row.state().equals("DRAFT"))return;
+        if(replace||!canSend(row))throw conflict("state","已发布活动仅可在截止前追加调研对象");
     }
 
     private static List<RowResult> validateRows(RosterImport data,List<Person> existing){
@@ -573,7 +578,8 @@ public class ActivityService {
                 Map.entry("end",write&&live),Map.entry("archive",write&&ended),Map.entry("restore",write&&row.state().equals("ARCHIVED")),
                 Map.entry("formalInvite",live&&canSendFormalInvitation(row)&&user.permissions().contains("integrity:message:send")),
                 Map.entry("send",live&&user.permissions().contains("integrity:message:send")),Map.entry("copy",write),
-                Map.entry("rosterEdit",draft&&user.permissions().contains("integrity:roster:write")),Map.entry("export",user.permissions().contains("integrity:roster:export")));
+                Map.entry("rosterEdit",draft&&user.permissions().contains("integrity:roster:write")),
+                Map.entry("rosterAppend",live&&user.permissions().contains("integrity:roster:write")),Map.entry("export",user.permissions().contains("integrity:roster:export")));
     }
 
     boolean canSendFormalInvitation(Row row) {

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 const env=Object.fromEntries((await readFile(new URL('../.local/runtime.env',import.meta.url),'utf8')).trim().split('\n').map(line=>line.split(/=(.*)/s,2)))
 const root='/admin-api/integrity'
 const path='/activities'
-const base='http://127.0.0.1:4181'
+const base=process.env.INTEGRITY_TEST_BASE??'http://127.0.0.1:4181'
 async function call(method,url,body,as='writer'){
   const headers={'Content-Type':'application/json'}
   if(as!=='public')headers.Authorization='Bearer '+env['INTEGRITY_LOCAL_'+as.toUpperCase()]
@@ -52,7 +52,7 @@ test('activity workflow, frozen versions, roster isolation, outbound idempotency
   assert.equal((await call('POST',u+'/roster/import',{replace:false,rows:[rows[0]]})).status,422)
 
   const p=await call('POST',u+'/publish',{...draft(survey),revision:stored.data.revision})
-  assert.equal(p.status,200)
+  assert.equal(p.status,200,p.msg)
   assert.equal(p.data.snapshot.questions[0].title,'快照前题干')
   assert.equal(p.data.publication,1)
   assert.equal((await call('POST',u+'/roster/import',{replace:true,rows:[rows[0]]})).status,409)
@@ -203,4 +203,22 @@ test('message template subject, deadline purpose, and audience preview',async()=
   assert.equal(selected.data.peopleCount,1)
   assert.deepEqual(selected.data.channels.map(c=>[c.eligible,c.skipped]),[[1,0],[0,1]])
   assert.equal((await call('POST',url,{...send,scope:'SELECTED',phones:[person(52).phone]})).status,422)
+})
+
+test('published roster append preserves the existing link and rejects duplicates and changes after ending',async()=>{
+  const survey=(await call('POST',root+'/questionnaires',q)).data
+  const p=await call('POST',root+path+'/publish',{...draft(survey,'API 发布后追加'),people:[person(11)]})
+  assert.equal(p.status,200,p.msg)
+  const u=root+path+'/'+p.data.id
+  const rows=[{line:2,person:person(11)},{line:3,person:person(12)}]
+  assert.equal((await call('POST',u+'/roster/preview',{replace:false,rows})).data[0].error,'手机号重复')
+  assert.equal((await call('POST',u+'/roster/import',{replace:false,rows},'reader')).status,403)
+  const added=await call('POST',u+'/roster/import',{replace:false,rows})
+  assert.equal(added.status,200)
+  assert.equal(added.data.publicUrl,p.data.publicUrl)
+  assert.equal(added.data.publication,p.data.publication)
+  assert.equal(added.data.peopleCount,2)
+  assert.deepEqual(added.data.people.map(p=>p.phone),[person(11).phone,person(12).phone])
+  assert.equal((await call('POST',u+'/commands/end')).status,200)
+  assert.equal((await call('POST',u+'/roster/import',{replace:false,rows:[{line:4,person:person(13)}]})).status,409)
 })

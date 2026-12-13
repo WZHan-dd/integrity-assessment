@@ -149,7 +149,9 @@ class BallotResults {
         long verified=db.sql(synthetic?"""
                 SELECT COUNT(*) FROM activity_verification_challenge WHERE tenant_id=:tenant AND activity_id=:id AND state='VERIFIED'
                 """:"SELECT COUNT(*) FROM activity_recipient WHERE tenant_id=:tenant AND activity_id=:id AND verified=TRUE").param("tenant",a.tenant()).param("id",a.id()).query(Long.class).single();
-        return new Summary(a.name(),survey.path("name").asString(),survey.path("version").asInt(),ballots.size(),publication(a,"initial_roster").size(),a.config().path("start").asString(),
+        int recipientCount=db.sql("SELECT COUNT(*) FROM activity_recipient WHERE tenant_id=:tenant AND activity_id=:id")
+                .param("tenant",a.tenant()).param("id",a.id()).query(Integer.class).single();
+        return new Summary(a.name(),survey.path("name").asString(),survey.path("version").asInt(),ballots.size(),recipientCount,a.config().path("start").asString(),
                 a.config().path("end").asString(),verified,trend,channels,items,focus,flagged.size());
     }
 

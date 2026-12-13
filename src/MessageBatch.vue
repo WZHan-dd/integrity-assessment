@@ -6,11 +6,11 @@ import {activityApi,type SendRequest,type SendPreview} from './activity-api'
 import {renderMessage,smsLength,templatePresets,type Channel,type Template} from './messages'
 const smsCanary=import.meta.env.DEV&&import.meta.env.VITE_SMS_CANARY==='true'
 const canaryInviteEnabled=import.meta.env.VITE_SMS_CANARY_INVITE_ENABLED==='true'
-const props=defineProps<{activity:Activity;templates:Template[];formalInvite:boolean}>()
+const props=defineProps<{activity:Activity;templates:Template[];formalInvite:boolean;initialPhones?:string[]}>()
 const emit=defineEmits<{close:[];deliver:[Delivery[]]}>()
 const selected=ref<Channel[]>(props.activity.channels.filter((c):c is Channel=>c==='短信'))
 const availableChannels=props.activity.channels.filter((c):c is Channel=>c==='短信')
-const scope=ref('全部'), query=ref(''), group=ref(''), recipients=ref<string[]>([]), test=ref<Record<Channel,string>>({短信:'',邮件:''})
+const scope=ref(props.initialPhones?.length?'指定':'全部'), query=ref(''), group=ref(''), recipients=ref<string[]>([...(props.initialPhones??[])]), test=ref<Record<Channel,string>>({短信:'',邮件:''})
 const defaults:Record<Channel,string>={短信:'您好，请参与「{活动名称}」：{公共问卷链接}',邮件:'诚邀您填写「{活动名称}」。请在 {截止时间} 前完成：{公共问卷链接}'}
 const templatesForSend=computed(()=>[...props.templates,...templatePresets])
 const chooseDefault=(c:Channel)=>templatesForSend.value.find(t=>t.channel===c&&t.purpose==='邀请')
