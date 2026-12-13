@@ -25,3 +25,23 @@
 .result-bar{display:grid;grid-template-columns:minmax(70px,1fr) minmax(60px,2fr) auto;align-items:center;gap:12px;margin:9px 0}
 .result-bar>span{overflow-wrap:anywhere}
 .result-bar>span:last-child{font-variant-numeric:tabular-nums}
+
+.survey-preview-overlay .el-overlay-dialog {
+  overflow: hidden;
+  padding: clamp(12px, 5vh, 48px) 0;
+}
+.survey-preview-overlay .el-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  margin: 0 auto;
+}
+.survey-preview-overlay .el-dialog__header {
+  flex: none;
+}
+.survey-preview-overlay .el-dialog__body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+}

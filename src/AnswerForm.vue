@@ -65,7 +65,7 @@ async function submit(){
       <el-checkbox-group :aria-label="q.title" :model-value="(answers[q.id] as string[])??[]" :max="q.exclusiveOptions?.length?undefined:q.maxChoices" class="answer-options" @update:model-value="(v:unknown[])=>{const values=v.map(String);if(values.length<=(q.maxChoices??q.options.length)||values.some(id=>q.exclusiveOptions?.includes(id)))update(q,values)}"><el-checkbox v-for="o in choices(q)" :key="o.id" :value="o.id">{{o.label}}{{q.exclusiveOptions?.includes(o.id)?'（互斥）':''}}</el-checkbox></el-checkbox-group>
     </template>
     <el-select v-else-if="q.type==='下拉选择题'" :model-value="answers[q.id]" placeholder="请选择" @update:model-value="(v:unknown)=>update(q,String(v))"><el-option v-for="o in choices(q)" :key="o.id" :label="o.label" :value="o.id"/></el-select>
-    <el-input v-else-if="q.type!=='说明文字'" :model-value="String(answers[q.id]??'')" :aria-label="q.title" :type="q.type==='多行文本'?'textarea':q.type==='数字题'?'number':'text'" maxlength="1000" placeholder="请输入" @update:model-value="(v:string)=>update(q,v)"/>
+    <el-input v-else-if="q.type!=='说明文字'" :model-value="String(answers[q.id]??'')" :aria-label="q.title" :type="q.type==='多行文本'?'textarea':q.type==='数字题'?'number':'text'" :autosize="q.type==='多行文本'" maxlength="1000" placeholder="请输入" @update:model-value="(v:string)=>update(q,v)"/>
     <p v-if="invalid===q.id" class="required" role="alert">{{error}}</p>
   </section>
   <p v-if="path.ended" class="muted spaced">根据当前答案，本次问卷填写到此结束。</p>
