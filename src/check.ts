@@ -1,7 +1,12 @@
-import {choiceTypes,choices,scoreRange,pathFor,types,upgrade,type Answer,type Question,type Rule,type Survey} from './model'
+import {choiceTypes,choices,scoreRange,pathFor,questionNumbers,types,upgrade,type Answer,type Question,type Rule,type Survey} from './model'
 export interface Issue { level:'错误'|'待确认'|'建议'; question?:string; rule?:string; field:string; message:string; fix:string }
 export function describe(rule:Rule,survey:Survey){
-  const name=(id:string)=>{const i=survey.questions.findIndex(q=>q.id===id);return i<0?'未指定或已删除的题目':'第 '+(i+1)+' 题「'+(survey.questions[i].title||'未命名')+'」'}
+  const numbers=questionNumbers(survey.questions)
+  const name=(id:string)=>{
+    const question=survey.questions.find(q=>q.id===id)
+    if(!question)return '未指定或已删除的题目'
+    return (question.type==='说明文字'?'说明文字':'第 '+numbers.get(id)+' 题')+'「'+(question.title||'未命名')+'」'
+  }
   const clauses=rule.conditions.map(c=>{
     const q=survey.questions.find(item=>item.id===c.questionId)
     return name(c.questionId)+c.operator+'「'+(q?choices(q).find(o=>o.id===c.optionId)?.label??'未指定或已删除的选项':'未指定选项')+'」'

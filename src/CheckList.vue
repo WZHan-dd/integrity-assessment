@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import type {Issue} from './check'
-import type {Survey} from './model'
+import {questionNumbers,type Survey} from './model'
 const props=defineProps<{issues:Issue[];survey:Survey}>()
 function questionCaption(issue:Issue){
   if(issue.level==='待确认'&&issue.rule)return ''
-  const index=props.survey.questions.findIndex(q=>q.id===issue.question)
-  return index<0?'':'第 '+(index+1)+' 题「'+(props.survey.questions[index].title||'未填写题干')+'」：'
+  const question=props.survey.questions.find(q=>q.id===issue.question)
+  if(!question)return ''
+  const number=questionNumbers(props.survey.questions).get(question.id)
+  return (number?'第 '+number+' 题':'说明文字')+'「'+(question.title||'未填写题干')+'」：'
 }
 const impact=(issue:Issue)=>issue.level!=='错误'
   ?'这条规则会改变哪些对象看到此题，也会影响此题的有效作答人数。'

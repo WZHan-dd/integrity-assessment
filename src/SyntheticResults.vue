@@ -18,6 +18,7 @@ const notes=computed(()=>{
   return index
 })
 const visibleBallots=computed(()=>filterBallots(details.value??[],questionFilter.value,detailQuery.value))
+const numbers=computed(()=>new Map(summary.value?.questions.map(q=>[q.id,q.number])))
 const filtered=computed(()=>!!questionFilter.value||!!detailQuery.value.trim())
 function visibleNotes(id:string){return (notes.value.get(id)??[]).filter(value=>match(value,textQuery.value))}
 let timer:number|undefined
@@ -85,7 +86,7 @@ async function exportResults(kind:ExportKind){
     <el-tabs v-model="tab">
       <el-tab-pane label="统计概览" name="统计概览">
         <p class="muted">{{summary.surveyTitle}} · 发布版本 {{summary.version}} · {{date(summary.start)}} 至 {{date(summary.end)}}（北京时间）</p>
-        <p class="muted">{{synthetic?'合成数据验收 · ':''}}仅计入成功提交的答卷，回收率以发布名单人数为分母。</p>
+        <p class="muted">{{synthetic?'合成数据验收 · ':''}}仅计入成功提交的答卷，回收率以当前调研对象人数为分母。</p>
         <el-table :data="summary.questions" empty-text="暂无可统计题目">
           <el-table-column prop="number" label="题号" width="70"/>
           <el-table-column prop="title" label="题目" min-width="230"/>
@@ -147,8 +148,8 @@ async function exportResults(kind:ExportKind){
           <p>匹配 {{visibleBallots.length}} 份匿名答卷。导出答卷明细沿用当前筛选，导出全部结果包含全部答卷。</p>
           <el-collapse>
             <el-collapse-item v-for="(ballot,i) in visibleBallots" :key="i" :title="'匿名答卷 '+(i+1)">
-              <dl class="result-notes"><template v-for="(field,j) in ballot" :key="field.questionId">
-                <dt><strong>{{j+1}}. {{field.title}}</strong></dt><dd class="survey-description">{{answerText(field)}}</dd>
+              <dl class="result-notes"><template v-for="field in ballot" :key="field.questionId">
+                <dt><strong>{{numbers.get(field.questionId)}}. {{field.title}}</strong></dt><dd class="survey-description">{{answerText(field)}}</dd>
               </template></dl>
             </el-collapse-item>
           </el-collapse>

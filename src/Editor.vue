@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,ref,watch} from 'vue'
-import {clone,question,types,uid,choices,upgrade,type Question,type Survey} from './model'
+import {clone,question,types,uid,choices,questionNumbers,upgrade,type Question,type Survey} from './model'
 import {checkSurvey,type Issue} from './check'
 import {QuestionnaireError,questionnaireApi} from './questionnaire-api'
 import CheckList from './CheckList.vue'
@@ -20,8 +20,19 @@ watch(()=>props.survey,value=>{
   selected.value=Math.max(0,draft.value.questions.findIndex(q=>q.id===previous))
 })
 watch(()=>JSON.stringify(draft.value)!==savedStamp.value,dirty=>emit('dirty',dirty))
+const numbers=computed(()=>questionNumbers(draft.value.questions))
 const current=computed(()=>draft.value.questions[selected.value])
 const issues=computed(()=>checkSurvey(draft.value))
+function locateQuestion(event:Event){
+  const input=event.target as HTMLSelectElement
+  const index=draft.value.questions.findIndex(q=>q.id===input.value)
+  if(index<0)return
+  selected.value=index
+  const tile=document.getElementById('editor-question-'+input.value)
+  tile?.focus({preventScroll:true})
+  tile?.scrollIntoView({block:'center'})
+  input.value=''
+}
 function add(type:Question['type']){draft.value.questions.push(question(type));selected.value=draft.value.questions.length-1;focus.value='title';void scroll('title')}
 function move(offset:number){
   const target=selected.value+offset
@@ -100,12 +111,12 @@ function preview(mode:'mobile'|'desktop'){
     <section class="panel type-palette" data-field="add" :class="{'issue-focus':focus==='add'}"><h3>添加题型</h3><button v-for="type in types" :key="type" @click="add(type)"><span>＋</span>{{type}}</button></section>
     <section class="panel">
       <el-form label-position="top"><el-form-item label="问卷名称" data-field="name" :class="{'issue-focus':focus==='name'}"><el-input v-model="draft.name" placeholder="请输入问卷名称"/></el-form-item><el-form-item label="问卷说明"><el-input v-model="draft.description" type="textarea"/></el-form-item></el-form>
-      <h3>问卷内容</h3>
+      <div class="section-title"><h3>问卷内容</h3><select v-if="draft.questions.length" class="question-locator" aria-label="定位编辑题目" @change="locateQuestion"><option value="">定位题目</option><option v-for="q in draft.questions" :key="q.id" :value="q.id">{{numbers.has(q.id)?'第 '+numbers.get(q.id)+' 题':'说明'}} · {{q.title||'未命名'}}</option></select></div>
       <el-empty v-if="!draft.questions.length" description="从左侧添加题目" :image-size="55"/>
-      <button v-for="(q,i) in draft.questions" :key="q.id" class="question-tile" :class="{selected:i===selected}" @click="selected=i"><span class="question-num">{{i+1}}</span><span><strong>{{q.title||'未命名题目'}}</strong><small>{{q.type}} · {{q.required?'必答':'选答'}}{{draft.rules?.some(r=>r.target===q.id||r.anchor===q.id)?' · 含逻辑':''}}</small></span></button>
+      <button v-for="(q,i) in draft.questions" :id="'editor-question-'+q.id" :key="q.id" class="question-tile" :class="{selected:i===selected}" @click="selected=i"><span class="question-num">{{numbers.get(q.id)??'说明'}}</span><span><strong>{{q.title||'未命名题目'}}</strong><small>{{q.type}} · {{q.required?'必答':'选答'}}{{draft.rules?.some(r=>r.target===q.id||r.anchor===q.id)?' · 含逻辑':''}}</small></span></button>
     </section>
     <section class="panel">
-      <h3>题目属性</h3>
+      <h3>{{current&&numbers.has(current.id)?'第 '+numbers.get(current.id)+' 题属性':'题目属性'}}</h3>
       <template v-if="current">
         <el-form label-position="top">
           <el-form-item label="题型" data-field="type" :class="{'issue-focus':focus==='type'}"><select :value="current.type" aria-label="修改题型" @change="changeType(current,($event.target as HTMLSelectElement).value as Question['type'])"><option v-for="type in types" :key="type">{{type}}</option></select></el-form-item><el-form-item label="题目内容" data-field="title" :class="{'issue-focus':focus==='title'}"><el-input v-model="current.title" placeholder="请输入题目内容"/></el-form-item>

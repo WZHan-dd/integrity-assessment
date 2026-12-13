@@ -59,7 +59,7 @@ export async function exportWorkbook(summary:Summary,details:Details,kind:Export
     overview.addRows([
       ['指标','数值','口径'],['活动名称',summary.activityName],['问卷',summary.surveyTitle],['发布版本',summary.version],
       ['开始（北京时间）',date(summary.start)],['截止（北京时间）',date(summary.end)],
-      ['应调查人数',summary.initialRoster,'发布名单人数'],['已回收人数',summary.submitted,'仅统计成功提交的匿名答卷'],
+      ['应调查人数',summary.initialRoster,'当前调研对象人数'],['已回收人数',summary.submitted,'仅统计成功提交的匿名答卷'],
       ['未作答人数',summary.initialRoster-summary.submitted,'应调查人数减已回收人数'],
       ['回收率',ratio(summary.submitted,summary.initialRoster)??'不适用','已回收人数 / 应调查人数'],
       ['选项比例','','选项人数 / 本题有效作答人数，多选合计可能超过 100%'],

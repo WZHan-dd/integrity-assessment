@@ -5,6 +5,11 @@ export interface Question { id:string; type:typeof types[number]; title:string; 
 export interface Survey { id:string; name:string; description:string; version:number; questions:Question[]; sourceMaterial?:{text:string; label:string; note?:string}; rules?:Rule[] }
 export interface Contact { name:string; phone:string; email:string; group:string; company?:string; verified?:boolean; completed?:boolean }
 export interface Activity { id:string; name:string; description:string; publicTitle?:string; organizer?:string; successMessage?:string; surveyId:string; snapshot?:Survey; slug?:string; publicUrl?:string; revision?:number; surveyVersion?:number; peopleCount?:number; publishProblem?:string; publication?:number; hasFormalBatch?:boolean; status?:ActivityStatus; allowed?:ActivityPermissions; snapshotHistory?:{survey:Survey; people:Contact[]; publishedAt:string}[]; people:Contact[]; start:string; end:string; channels:string[]; published:boolean; archived:boolean; ended?:boolean; otpMinutes?:number; trialKey?:string; wizardStep?:number; startMode?:'immediate'|'scheduled'; durationHours?:number; syntheticLab?:boolean; resultsAvailable?:boolean; ballotCount?:number; groups?:string[] }
+export function questionNumbers(questions:readonly Question[]):Map<string,number>{
+  const numbers=new Map<string,number>()
+  for(const q of questions)if(q.type!=='说明文字')numbers.set(q.id,numbers.size+1)
+  return numbers
+}
 export type ActivityStatus='草稿'|'未开始'|'进行中'|'已结束'|'已归档'
 export interface ActivityPermissions {draft:boolean;remove:boolean;retract:boolean;end:boolean;archive:boolean;restore:boolean;send:boolean;formalInvite?:boolean;copy?:boolean;rosterEdit?:boolean;rosterAppend?:boolean;export?:boolean;extend?:boolean}
 export interface Response { id:string; activityId:string; answers:Record<string,Answer> }

@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import {choiceTypes,choices,uid,type Rule,type Survey} from './model'
+import {computed} from 'vue'
+import {questionNumbers,choiceTypes,choices,uid,type Rule,type Survey} from './model'
 import {describe} from './check'
 const props=defineProps<{survey:Survey; focused?:string}>()
 const rules=props.survey.rules!
-const label=(id:string)=>{const i=props.survey.questions.findIndex(q=>q.id===id);return i<0?'已删除题目':(i+1)+'. '+(props.survey.questions[i].title||'未命名题目')}
+const numbers=computed(()=>questionNumbers(props.survey.questions))
+const label=(id:string)=>{
+  const q=props.survey.questions.find(item=>item.id===id)
+  return q?(numbers.value.get(id)??'说明')+'. '+(q.title||'未命名题目'):'已删除题目'
+}
 const options=(id:string)=>{const q=props.survey.questions.find(q=>q.id===id);return q?choices(q):[]}
 function add(action:Rule['action']){
   rules.push({id:uid(),action,anchor:'',target:'',relation:'且',conditions:[{questionId:'',optionId:'',operator:'选择了'}]})

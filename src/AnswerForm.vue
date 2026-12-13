@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import {computed,nextTick,reactive,ref,useId,watch} from 'vue'
-import {answerLabels,choices,pathFor,upgrade,type Answer,type Question,type Survey} from './model'
+import {answerLabels,choices,pathFor,questionNumbers,upgrade,type Answer,type Question,type Survey} from './model'
 const props=defineProps<{survey:Survey; preview?:boolean; busy?:boolean; stableIds?:boolean; serverIssue?:{field:string;message:string}}>()
 const emit=defineEmits<{submit:[Record<string,Answer>]}>()
 const definition=computed(()=>upgrade(props.survey))
+const numbers=computed(()=>questionNumbers(definition.value.questions))
 const answers=reactive<Record<string,Answer>>({})
 const path=computed(()=>pathFor(definition.value,answers))
 const invalid=ref(''),error=ref(''), root=ref<HTMLFormElement>()
@@ -54,8 +55,8 @@ async function submit(){
 <template>
 <form ref="root" class="answer-form continuous-form" @submit.prevent="submit">
   <h2>{{survey.name}}</h2><p v-if="survey.description" class="muted">{{survey.description}}</p>
-  <section v-for="(q,i) in path.questions" :id="fieldId(q.id)" :key="q.id" tabindex="-1" class="question-answer" :class="{'answer-error':invalid===q.id}">
-    <strong>{{q.type==='说明文字'?'':(i+1)+'. '}}{{q.title}} <span v-if="q.required" class="required">*</span></strong>
+  <section v-for="q in path.questions" :id="fieldId(q.id)" :key="q.id" tabindex="-1" class="question-answer" :class="{'answer-error':invalid===q.id}">
+    <strong>{{q.type==='说明文字'?'':numbers.get(q.id)+'. '}}{{q.title}} <span v-if="q.required" class="required">*</span></strong>
     <template v-if="q.type==='矩阵单选题'">
       <div v-for="row in q.rows" :key="row" class="matrix"><span>{{row}}</span><el-radio-group :model-value="matrix(q.id)[row]" @update:model-value="(v:unknown)=>update(q,{...matrix(q.id),[row]:String(v)})"><el-radio v-for="option in q.options" :key="option" :value="option">{{option}}</el-radio></el-radio-group></div>
     </template>
