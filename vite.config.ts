@@ -26,6 +26,7 @@ export default defineConfig(({command})=>{
         })
       }
     }],
+    build:{target:['chrome87','edge88','firefox91','safari15']},
     server:{
       cors:false,
       proxy:{

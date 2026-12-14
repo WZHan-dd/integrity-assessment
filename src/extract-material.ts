@@ -3,7 +3,7 @@ import {header} from './question-import'
 const maxChars=120_000
 export async function extractMaterial(file:File):Promise<string>{
   if(file.size>10*1024*1024)throw Error('文件超过 10 MB，请拆分后上传。')
-  const ext=file.name.toLowerCase().split('.').at(-1)
+  const ext=file.name.toLowerCase().split('.').pop()
   let text=''
   if(ext==='docx'){
     const {default:Zip}=await import('jszip')
@@ -28,8 +28,8 @@ export async function extractMaterial(file:File):Promise<string>{
       return lines.join('\n')
     }).join('\n\n')
   }else if(ext==='pdf'){
-    const pdf=await import('pdfjs-dist')
-    const {default:workerUrl}=await import('pdfjs-dist/build/pdf.worker.min.mjs?url')
+    const pdf=await import('pdfjs-dist/legacy/build/pdf.mjs')
+    const {default:workerUrl}=await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')
     pdf.GlobalWorkerOptions.workerSrc=workerUrl
     const task=pdf.getDocument({data:await file.arrayBuffer(),isEvalSupported:false})
     try{

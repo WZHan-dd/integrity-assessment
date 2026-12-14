@@ -5,17 +5,19 @@ export class QuestionnaireError extends Error {
   constructor(message:string,readonly field='',readonly status=0){super(message)}
 }
 export async function callApi<T>(url:string,method='GET',body?:unknown):Promise<T>{
+  const controller=new AbortController()
+  const timer=setTimeout(()=>controller.abort(),20000)
   let response:Response
   try{
     response=await fetch(url,{
-      method,credentials:'same-origin',signal:AbortSignal.timeout(20000),
+      method,credentials:'same-origin',signal:controller.signal,
       headers:body===undefined?undefined:{'Content-Type':'application/json'},
       body:body===undefined?undefined:JSON.stringify(body),
     })
-  }catch(error){
-    if(error instanceof DOMException&&error.name==='TimeoutError')throw new QuestionnaireError('请求超时，请刷新确认操作结果后再重试')
-    throw new QuestionnaireError('无法连接当前管理端，请确认网络连接及管理端地址后重试')
-  }
+  }catch{
+    if(controller.signal.aborted)throw new QuestionnaireError('请求超时，请刷新确认操作结果后再重试')
+    throw new QuestionnaireError('网络连接失败，请检查网络后重试')
+  }finally{clearTimeout(timer)}
   const result=await response.json().catch(()=>null)
   if(response.status===401&&url.startsWith('/admin-api/integrity/')&&!url.includes('/auth/'))
     window.dispatchEvent(new Event('integrity-auth-expired'))
