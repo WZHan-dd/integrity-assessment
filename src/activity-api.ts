@@ -7,6 +7,7 @@ const templates='/admin-api/integrity/message-templates'
 const path=(id:string)=>root+'/'+encodeURIComponent(id)
 export interface GroupChange {action:'create'|'rename'|'delete'|'move';name?:string;previous?:string;phones?:string[]}
 export interface Operation {actor:string;action:string;summary:string;time:string}
+export type RosterInputMode='manual'|'paste'|'excel'
 export interface ImportRow {line:number;person:Contact;error:string}
 export interface SendRequest {
   requestId:string
